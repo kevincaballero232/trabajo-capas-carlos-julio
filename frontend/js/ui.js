@@ -1,0 +1,731 @@
+(function (global) {
+  "use strict";
+
+  const EduCRUD = (global.EduCRUD = global.EduCRUD || {});
+
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return "";
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function getTodayISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function renderStatusBadge(value) {
+    const normalized = String(value || "").toLowerCase();
+    let variant = "badge-neutral";
+
+    if (
+      normalized === "activo" ||
+      normalized === "disponible" ||
+      normalized === "matriculado"
+    ) {
+      variant = "badge-success";
+    } else if (normalized === "inactivo" || normalized === "retirado") {
+      variant = "badge-danger";
+    } else if (normalized === "en curso" || normalized === "finalizado") {
+      variant = "badge-info";
+    }
+
+    return `<span class="badge ${variant}">${escapeHtml(value || "Sin estado")}</span>`;
+  }
+
+  function renderBooleanBadge(value, trueLabel = "Activo", falseLabel = "Inactivo") {
+    const isTrue = value === true || value === "true";
+    return `<span class="badge ${isTrue ? "badge-success" : "badge-danger"}">${escapeHtml(
+      isTrue ? trueLabel : falseLabel
+    )}</span>`;
+  }
+
+  function renderGradePill(nota) {
+    const num = Number(nota);
+    if (Number.isNaN(num)) return `<span class="grade-pill grade-low">—</span>`;
+    let cls = "grade-low";
+    if (num >= 4.0) cls = "grade-high";
+    else if (num >= 3.0) cls = "grade-mid";
+    return `<span class="grade-pill ${cls}">${num.toFixed(1)}</span>`;
+  }
+
+  function renderCell(col, item, db) {
+    if (typeof col.renderHtml === "function") {
+      return col.renderHtml(item, db, escapeHtml);
+    }
+    if (typeof col.renderText === "function") {
+      return escapeHtml(col.renderText(item, db));
+    }
+
+    const raw = item[col.key];
+    switch (col.format) {
+      case "id":
+        return `<span class="cell-mono">#${escapeHtml(raw)}</span>`;
+      case "mono":
+        return `<span class="cell-mono">${escapeHtml(raw)}</span>`;
+      case "primary":
+        return `<span class="cell-primary">${escapeHtml(raw)}</span>`;
+      case "badge-neutral":
+        return `<span class="badge badge-neutral">${escapeHtml(raw)}</span>`;
+      case "boolean":
+        return renderBooleanBadge(raw);
+      case "status":
+        return renderStatusBadge(raw);
+      case "grade":
+        return renderGradePill(raw);
+      default:
+        return escapeHtml(raw ?? "—");
+    }
+  }
+
+  function renderSidebarModules(container, activeView, db) {
+    container.innerHTML = EduCRUD.ENTITIES.map((entity) => {
+      const count = (db[entity.key] || []).length;
+      const activeClass = activeView === entity.key ? "active" : "";
+      return `
+        <button class="nav-item ${activeClass}" data-view="${escapeHtml(entity.key)}" type="button">
+          <span class="nav-icon" aria-hidden="true">${EduCRUD.ICONS[entity.key] || ""}</span>
+          <span class="nav-label">${escapeHtml(entity.label)}</span>
+          <span class="nav-count">${count}</span>
+        </button>
+      `;
+    }).join("");
+  }
+
+  function renderLoadingState() {
+    return `
+      <div class="crud-card">
+        <div class="skeleton-wrap">
+          <div class="skeleton-line" style="width: 35%"></div>
+          <div class="skeleton-line" style="width: 100%; height: 42px"></div>
+          <div class="skeleton-line" style="width: 100%; height: 42px"></div>
+          <div class="skeleton-line" style="width: 100%; height: 42px"></div>
+          <div class="skeleton-line" style="width: 82%; height: 42px"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDashboard(db) {
+    const programas = db.programas || [];
+    const aprendices = db.aprendices || [];
+    const instructores = db.instructores || [];
+    const cursos = db.cursos || [];
+    const matriculas = db.matriculas || [];
+    const calificaciones = db.calificaciones || [];
+
+    const programasActivos = programas.filter((p) => p.estado === true).length;
+    const aprendicesActivos = aprendices.filter((a) => a.estado === "Activo").length;
+    const instructoresActivos = instructores.filter((i) => i.estado === true).length;
+    const cursosDisponibles = cursos.filter((c) => c.estado === "Disponible").length;
+    const matriculasActivas = matriculas.filter((m) => m.estado === "Matriculado").length;
+
+    const promedioNotas = calificaciones.length
+      ? (
+          calificaciones.reduce((sum, c) => sum + (Number(c.nota) || 0), 0) /
+          calificaciones.length
+        ).toFixed(2)
+      : "0.00";
+
+    const kpis = [
+      {
+        key: "programas",
+        label: "Programas",
+        value: programas.length,
+        meta: `${programasActivos} activo(s)`,
+        accent: "emerald",
+      },
+      {
+        key: "aprendices",
+        label: "Aprendices",
+        value: aprendices.length,
+        meta: `${aprendicesActivos} activo(s) · ${aprendices.length - aprendicesActivos} inactivo(s)`,
+        accent: "blue",
+      },
+      {
+        key: "instructores",
+        label: "Instructores",
+        value: instructores.length,
+        meta: `${instructoresActivos} activo(s)`,
+        accent: "purple",
+      },
+      {
+        key: "cursos",
+        label: "Cursos",
+        value: cursos.length,
+        meta: `${cursosDisponibles} disponible(s)`,
+        accent: "teal",
+      },
+      {
+        key: "matriculas",
+        label: "Matrículas",
+        value: matriculas.length,
+        meta: `${matriculasActivas} matriculado(s)`,
+        accent: "amber",
+      },
+      {
+        key: "calificaciones",
+        label: "Promedio General",
+        value: promedioNotas,
+        meta: `${calificaciones.length} calificación(es) registrada(s)`,
+        accent: "warning",
+      },
+    ];
+
+    // Conteo de matrículas por curso
+    const maxMatriculas = Math.max(
+      1,
+      ...cursos.map((c) => matriculas.filter((m) => String(m.cursoId) === String(c.id)).length)
+    );
+
+    const cursosBarsHtml = cursos.length
+      ? cursos
+          .map((curso) => {
+            const totalCurso = matriculas.filter((m) => String(m.cursoId) === String(curso.id));
+            const activosCurso = totalCurso.filter((m) => m.estado === "Matriculado").length;
+            const ins = EduCRUD.findById(instructores, curso.instructorId);
+            const pct = Math.round((totalCurso.length / maxMatriculas) * 100);
+            return `
+              <div class="bar-item">
+                <div class="bar-item-header">
+                  <div>
+                    <span class="bar-item-name">${escapeHtml(curso.nombre)}</span>
+                    <span class="bar-item-meta"> · ${escapeHtml(
+                      ins ? EduCRUD.formatInstructorName(ins) : "Sin instructor"
+                    )}</span>
+                  </div>
+                  <span class="bar-item-meta"><strong>${totalCurso.length}</strong> matr. (${activosCurso} activas)</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<p class="panel-subtitle">No hay cursos registrados todavía.</p>`;
+
+    // Distribución de calificaciones
+    const excelentes = calificaciones.filter((c) => Number(c.nota) >= 4.0).length;
+    const aprobados = calificaciones.filter((c) => Number(c.nota) >= 3.0 && Number(c.nota) < 4.0).length;
+    const refuerzo = calificaciones.filter((c) => Number(c.nota) < 3.0).length;
+    const totalCal = Math.max(1, calificaciones.length);
+
+    // Últimas calificaciones
+    const recentGrades = [...calificaciones]
+      .sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")))
+      .slice(0, 5);
+
+    const recentGradesRows = recentGrades.length
+      ? recentGrades
+          .map((cal) => {
+            const mat = EduCRUD.findById(matriculas, cal.matriculaId);
+            const ap = mat ? EduCRUD.findById(aprendices, mat.aprendizId) : null;
+            const cur = mat ? EduCRUD.findById(cursos, mat.cursoId) : null;
+            return `
+              <tr>
+                <td>
+                  <span class="cell-primary">${escapeHtml(ap ? EduCRUD.formatAprendizName(ap) : "Sin aprendiz")}</span>
+                  <span class="cell-secondary">${escapeHtml(cur ? cur.nombre : "Sin curso")}</span>
+                </td>
+                <td>${renderGradePill(cal.nota)}</td>
+                <td><span class="cell-truncate" style="display:inline-block" title="${escapeHtml(cal.observacion || "")}">${escapeHtml(cal.observacion || "")}</span></td>
+                <td class="cell-mono">${escapeHtml(cal.fecha || "—")}</td>
+              </tr>
+            `;
+          })
+          .join("")
+      : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px">Sin calificaciones registradas</td></tr>`;
+
+    // Matrículas recientes
+    const recentEnrollments = [...matriculas]
+      .sort((a, b) => String(b.fechaMatricula || "").localeCompare(String(a.fechaMatricula || "")))
+      .slice(0, 5);
+
+    const recentEnrollmentsRows = recentEnrollments.length
+      ? recentEnrollments
+          .map((mat) => {
+            const ap = EduCRUD.findById(aprendices, mat.aprendizId);
+            const cur = EduCRUD.findById(cursos, mat.cursoId);
+            return `
+              <tr>
+                <td>
+                  <span class="cell-primary">${escapeHtml(ap ? EduCRUD.formatAprendizName(ap) : "Sin aprendiz")}</span>
+                  <span class="cell-secondary">${escapeHtml(cur ? cur.nombre : "Sin curso")}</span>
+                </td>
+                <td class="cell-mono">${escapeHtml(mat.fechaMatricula || "—")}</td>
+                <td>${renderStatusBadge(mat.estado)}</td>
+              </tr>
+            `;
+          })
+          .join("")
+      : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px">Sin matrículas registradas</td></tr>`;
+
+    return `
+      <section class="kpi-grid" aria-label="Indicadores principales">
+        ${kpis
+          .map(
+            (kpi) => `
+          <button class="kpi-card" data-nav-target="${escapeHtml(kpi.key)}" type="button">
+            <div class="kpi-top">
+              <span class="kpi-label">${escapeHtml(kpi.label)}</span>
+              <span class="kpi-icon ${kpi.accent}" aria-hidden="true">${EduCRUD.ICONS[kpi.key] || ""}</span>
+            </div>
+            <div class="kpi-value">${escapeHtml(kpi.value)}</div>
+            <div class="kpi-meta">${escapeHtml(kpi.meta)}</div>
+          </button>
+        `
+          )
+          .join("")}
+      </section>
+
+      <section class="dashboard-grid">
+        <article class="panel-card span-7">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Matrículas por curso</h2>
+              <p class="panel-subtitle">Distribución actual de aprendices inscritos</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-nav-target="cursos" type="button">Ver cursos</button>
+          </div>
+          <div class="panel-body">
+            <div class="bar-list">${cursosBarsHtml}</div>
+          </div>
+        </article>
+
+        <article class="panel-card span-5">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Acciones rápidas</h2>
+              <p class="panel-subtitle">Crea registros directamente en message.json</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="quick-actions-grid">
+              ${EduCRUD.ENTITIES.map(
+                (e) => `
+                <button class="quick-action-btn" data-quick-create="${escapeHtml(e.key)}" type="button">
+                  ${EduCRUD.ICONS.plus}
+                  <span>Nuevo ${escapeHtml(e.singular)}</span>
+                </button>
+              `
+              ).join("")}
+            </div>
+            <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border-color)">
+              <div class="bar-list">
+                <div class="bar-item">
+                  <div class="bar-item-header">
+                    <span class="bar-item-name">Excelente (≥ 4.0)</span>
+                    <span class="bar-item-meta">${excelentes} (${Math.round((excelentes / totalCal) * 100)}%)</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${Math.round((excelentes / totalCal) * 100)}%"></div></div>
+                </div>
+                <div class="bar-item">
+                  <div class="bar-item-header">
+                    <span class="bar-item-name">Aprobado (3.0 – 3.9)</span>
+                    <span class="bar-item-meta">${aprobados} (${Math.round((aprobados / totalCal) * 100)}%)</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill info" style="width:${Math.round((aprobados / totalCal) * 100)}%"></div></div>
+                </div>
+                <div class="bar-item">
+                  <div class="bar-item-header">
+                    <span class="bar-item-name">Refuerzo (&lt; 3.0)</span>
+                    <span class="bar-item-meta">${refuerzo} (${Math.round((refuerzo / totalCal) * 100)}%)</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill danger" style="width:${Math.round((refuerzo / totalCal) * 100)}%"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel-card span-7">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Últimas calificaciones</h2>
+              <p class="panel-subtitle">Evaluaciones recientes por aprendiz y curso</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-nav-target="calificaciones" type="button">Gestionar</button>
+          </div>
+          <div class="panel-body no-pad">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Aprendiz / Curso</th>
+                    <th>Nota</th>
+                    <th>Observación</th>
+                    <th>Fecha</th>
+                  </tr>
+                </thead>
+                <tbody>${recentGradesRows}</tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel-card span-5">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Matrículas recientes</h2>
+              <p class="panel-subtitle">Inscripciones registradas</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-nav-target="matriculas" type="button">Gestionar</button>
+          </div>
+          <div class="panel-body no-pad">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Aprendiz / Curso</th>
+                    <th>Fecha</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>${recentEnrollmentsRows}</tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </section>
+    `;
+  }
+
+  function renderCrudShell(entity, state) {
+    const filterOptions = entity.statusFilter
+      ? `
+        <select id="crud-status-filter" class="filter-select" aria-label="Filtrar por estado">
+          <option value="all">Todos los estados</option>
+          ${entity.statusFilter.options
+            .map(
+              (opt) =>
+                `<option value="${escapeHtml(opt.value)}" ${
+                  state.statusFilter === opt.value ? "selected" : ""
+                }>${escapeHtml(opt.label)}</option>`
+            )
+            .join("")}
+        </select>
+      `
+      : "";
+
+    return `
+      <section class="crud-card">
+        <div class="crud-toolbar">
+          <div class="toolbar-filters">
+            <div class="search-box">
+              ${EduCRUD.ICONS.search}
+              <input
+                id="crud-search-input"
+                type="text"
+                class="search-input"
+                placeholder="Buscar en ${escapeHtml(entity.label.toLowerCase())}..."
+                value="${escapeHtml(state.searchQuery)}"
+                autocomplete="off"
+              />
+              <button
+                id="crud-search-clear"
+                type="button"
+                class="search-clear ${state.searchQuery ? "" : "hidden"}"
+                aria-label="Limpiar búsqueda"
+              >&times;</button>
+            </div>
+            ${filterOptions}
+          </div>
+
+          <div class="toolbar-right">
+            <span id="crud-results-pill" class="results-pill">0 registros</span>
+            <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button" title="Descargar registros actuales en JSON">
+              ${EduCRUD.ICONS.download}
+              <span>Exportar JSON</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="crud-table-region"></div>
+      </section>
+    `;
+  }
+
+  function renderCrudTable(entity, rows, db, sortState) {
+    if (!rows.length) {
+      return `
+        <div class="empty-state">
+          <div class="empty-state-icon">${EduCRUD.ICONS.inbox}</div>
+          <h3>No se encontraron registros</h3>
+          <p>No hay resultados que coincidan con el filtro actual en ${escapeHtml(entity.label.toLowerCase())}.</p>
+          <button class="btn btn-primary btn-sm" data-empty-create="${escapeHtml(entity.key)}" type="button">
+            ${EduCRUD.ICONS.plus}
+            <span>Crear ${escapeHtml(entity.singular)}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    const headersHtml = entity.columns
+      .map((col) => {
+        const isSorted = sortState.key === col.key;
+        const indicator = isSorted ? (sortState.dir === "asc" ? "▲" : "▼") : "⇅";
+        return `
+          <th class="${col.sortable ? "sortable" : ""} ${isSorted ? "sorted" : ""}" data-sort-key="${
+          col.sortable ? escapeHtml(col.key) : ""
+        }">
+            ${escapeHtml(col.label)}
+            ${col.sortable ? `<span class="sort-indicator">${indicator}</span>` : ""}
+          </th>
+        `;
+      })
+      .join("");
+
+    const rowsHtml = rows
+      .map((item) => {
+        const cells = entity.columns
+          .map((col) => `<td>${renderCell(col, item, db)}</td>`)
+          .join("");
+
+        return `
+          <tr>
+            ${cells}
+            <td class="text-right">
+              <div class="actions-cell">
+                <button class="icon-btn action-view" data-action="view" data-id="${escapeHtml(item.id)}" type="button" title="Ver detalle" aria-label="Ver detalle">
+                  ${EduCRUD.ICONS.eye}
+                </button>
+                <button class="icon-btn action-edit" data-action="edit" data-id="${escapeHtml(item.id)}" type="button" title="Editar" aria-label="Editar">
+                  ${EduCRUD.ICONS.edit}
+                </button>
+                <button class="icon-btn action-delete" data-action="delete" data-id="${escapeHtml(item.id)}" type="button" title="Eliminar" aria-label="Eliminar">
+                  ${EduCRUD.ICONS.trash}
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              ${headersHtml}
+              <th class="text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderFormFields(entity, item, db) {
+    return entity.fields
+      .map((field) => {
+        const fullClass = field.fullWidth ? "full-width" : "";
+        const reqMark = field.required ? '<span class="req">*</span>' : "";
+        const idAttr = `field-${entity.key}-${field.key}`;
+
+        let currentVal;
+        if (item && item[field.key] !== undefined && item[field.key] !== null) {
+          currentVal = item[field.key];
+        } else if (field.defaultToday) {
+          currentVal = getTodayISO();
+        } else if (field.defaultValue !== undefined) {
+          currentVal = field.defaultValue;
+        } else {
+          currentVal = "";
+        }
+
+        if (field.type === "boolean") {
+          const checked = currentVal === true || currentVal === "true";
+          const trueLbl = field.trueLabel || "Activo";
+          const falseLbl = field.falseLabel || "Inactivo";
+          return `
+            <div class="form-group ${fullClass}">
+              <span class="form-label">${escapeHtml(field.label)}</span>
+              <div class="switch-row">
+                <span class="switch-text" data-switch-label="${escapeHtml(field.key)}">${escapeHtml(
+            checked ? trueLbl : falseLbl
+          )}</span>
+                <label class="switch">
+                  <input
+                    id="${escapeHtml(idAttr)}"
+                    name="${escapeHtml(field.key)}"
+                    type="checkbox"
+                    data-true-label="${escapeHtml(trueLbl)}"
+                    data-false-label="${escapeHtml(falseLbl)}"
+                    ${checked ? "checked" : ""}
+                  />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+            </div>
+          `;
+        }
+
+        if (field.type === "select") {
+          const options = (field.options || [])
+            .map(
+              (opt) =>
+                `<option value="${escapeHtml(opt)}" ${
+                  String(currentVal) === String(opt) ? "selected" : ""
+                }>${escapeHtml(opt)}</option>`
+            )
+            .join("");
+
+          return `
+            <div class="form-group ${fullClass}">
+              <label for="${escapeHtml(idAttr)}" class="form-label">${escapeHtml(field.label)}${reqMark}</label>
+              <select id="${escapeHtml(idAttr)}" name="${escapeHtml(field.key)}" class="form-select" ${
+            field.required ? "required" : ""
+          }>
+                ${options}
+              </select>
+            </div>
+          `;
+        }
+
+        if (field.type === "relation") {
+          const relatedList = db[field.relation.resource] || [];
+          const options = relatedList
+            .map((relItem) => {
+              const selected = String(currentVal) === String(relItem.id) ? "selected" : "";
+              return `<option value="${escapeHtml(relItem.id)}" ${selected}>${escapeHtml(
+                field.relation.labelFn(relItem, db)
+              )}</option>`;
+            })
+            .join("");
+
+          const emptyHint = !relatedList.length
+            ? `<span class="form-hint">No hay registros disponibles en ${escapeHtml(field.relation.resource)}. Crea uno primero.</span>`
+            : "";
+
+          return `
+            <div class="form-group ${fullClass}">
+              <label for="${escapeHtml(idAttr)}" class="form-label">${escapeHtml(field.label)}${reqMark}</label>
+              <select id="${escapeHtml(idAttr)}" name="${escapeHtml(field.key)}" class="form-select" ${
+            field.required ? "required" : ""
+          }>
+                <option value="">— Selecciona una opción —</option>
+                ${options}
+              </select>
+              ${emptyHint}
+            </div>
+          `;
+        }
+
+        if (field.type === "textarea") {
+          return `
+            <div class="form-group ${fullClass}">
+              <label for="${escapeHtml(idAttr)}" class="form-label">${escapeHtml(field.label)}${reqMark}</label>
+              <textarea
+                id="${escapeHtml(idAttr)}"
+                name="${escapeHtml(field.key)}"
+                class="form-textarea"
+                placeholder="${escapeHtml(field.placeholder || "")}"
+                ${field.required ? "required" : ""}
+              >${escapeHtml(currentVal)}</textarea>
+            </div>
+          `;
+        }
+
+        const extraAttrs = [
+          field.min !== undefined ? `min="${field.min}"` : "",
+          field.max !== undefined ? `max="${field.max}"` : "",
+          field.step !== undefined ? `step="${field.step}"` : "",
+          field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : "",
+          field.required ? "required" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        return `
+          <div class="form-group ${fullClass}">
+            <label for="${escapeHtml(idAttr)}" class="form-label">${escapeHtml(field.label)}${reqMark}</label>
+            <input
+              id="${escapeHtml(idAttr)}"
+              name="${escapeHtml(field.key)}"
+              type="${escapeHtml(field.type || "text")}"
+              class="form-input"
+              value="${escapeHtml(currentVal)}"
+              ${extraAttrs}
+            />
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderDetailModalBody(entity, item, db) {
+    const items = [
+      `<div class="detail-item"><span class="detail-label">ID</span><span class="detail-value cell-mono">#${escapeHtml(
+        item.id
+      )}</span></div>`,
+    ];
+
+    entity.fields.forEach((field) => {
+      const raw = item[field.key];
+      let rendered;
+      if (field.type === "boolean") {
+        rendered = renderBooleanBadge(raw, field.trueLabel, field.falseLabel);
+      } else if (field.key === "estado" && field.type === "select") {
+        rendered = renderStatusBadge(raw);
+      } else if (field.key === "nota") {
+        rendered = renderGradePill(raw);
+      } else if (field.type === "relation") {
+        const rel = EduCRUD.findById(db[field.relation.resource], raw);
+        rendered = rel ? escapeHtml(field.relation.labelFn(rel, db)) : '<span class="cell-secondary">No asignado</span>';
+      } else {
+        rendered = escapeHtml(raw ?? "—");
+      }
+
+      const fullClass = field.fullWidth ? "full-width" : "";
+      items.push(`
+        <div class="detail-item ${fullClass}">
+          <span class="detail-label">${escapeHtml(field.label)}</span>
+          <span class="detail-value">${rendered}</span>
+        </div>
+      `);
+    });
+
+    return `<div class="detail-list">${items.join("")}</div>`;
+  }
+
+  function showToast(message, type = "success") {
+    const container = document.getElementById("toast-container");
+    if (!container) return;
+
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+    container.appendChild(toast);
+
+    global.setTimeout(() => {
+      toast.style.opacity = "0";
+      toast.style.transform = "translateY(8px)";
+      toast.style.transition = "180ms ease";
+      global.setTimeout(() => toast.remove(), 200);
+    }, 3200);
+  }
+
+  EduCRUD.ui = {
+    escapeHtml,
+    renderSidebarModules,
+    renderLoadingState,
+    renderDashboard,
+    renderCrudShell,
+    renderCrudTable,
+    renderFormFields,
+    renderDetailModalBody,
+    showToast,
+  };
+})(window);
