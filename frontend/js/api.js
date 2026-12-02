@@ -83,13 +83,15 @@
     const startedAt = global.performance ? global.performance.now() : Date.now();
 
     try {
+      const headers = { ...(options.headers || {}) };
+      if (options.body !== undefined && options.body !== null && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+
       const fetchOptions = {
         ...options,
         method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(options.headers || {}),
-        },
+        headers,
         signal: controller.signal,
       };
 
@@ -262,6 +264,27 @@
         options.body = JSON.stringify(payload);
       }
       return request(path, options);
+    },
+
+    async getLogs() {
+      const res = await request("/logs");
+      return {
+        ...res,
+        data: Array.isArray(res.data) ? res.data : [],
+      };
+    },
+
+    async createLog(logEntry) {
+      return request("/logs", {
+        method: "POST",
+        body: JSON.stringify(logEntry),
+      });
+    },
+
+    async deleteLog(id) {
+      return request(`/logs/${encodeURIComponent(String(id))}`, {
+        method: "DELETE",
+      });
     },
   };
 })(window);

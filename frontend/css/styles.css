@@ -534,6 +534,19 @@ code {
   color: #92400e;
 }
 
+.btn-danger-outline {
+  background: var(--danger-soft);
+  color: #b91c1c;
+  border-color: var(--danger-border);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--text-secondary);
@@ -624,6 +637,16 @@ code {
   transform: translateY(-2px);
   box-shadow: var(--shadow-sm);
   border-color: var(--border-strong);
+}
+
+.kpi-card.kpi-static {
+  cursor: default;
+}
+
+.kpi-card.kpi-static:hover {
+  transform: none;
+  box-shadow: var(--shadow-xs);
+  border-color: var(--border-color);
 }
 
 .kpi-top {
@@ -1760,6 +1783,11 @@ code {
   color: #ffffff;
 }
 
+.http-badge-local {
+  background: #64748b;
+  color: #ffffff;
+}
+
 .http-method-pill {
   display: inline-flex;
   align-items: center;
@@ -1791,6 +1819,124 @@ code {
 .http-method-pill.method-delete {
   background: var(--danger-soft);
   color: #b91c1c;
+}
+
+.http-method-pill.method-local {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   Logs Automáticos de Actividad
+   ========================================================================== */
+
+.op-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.op-pill.op-crear {
+  background: var(--primary-soft);
+  color: #047857;
+}
+
+.op-pill.op-consultar {
+  background: var(--info-soft);
+  color: #1d4ed8;
+}
+
+.op-pill.op-buscar {
+  background: var(--teal-soft);
+  color: #0f766e;
+}
+
+.op-pill.op-actualizar {
+  background: var(--warning-soft);
+  color: #b45309;
+}
+
+.op-pill.op-eliminar {
+  background: var(--danger-soft);
+  color: #b91c1c;
+}
+
+.op-pill.op-error-404 {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.op-pill.op-error {
+  background: var(--danger-soft);
+  color: #991b1b;
+}
+
+.op-pill.op-exportar {
+  background: var(--purple-soft);
+  color: #6d28d9;
+}
+
+.op-pill.op-config {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.log-endpoint-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-record-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.log-time-cell {
+  white-space: nowrap;
+}
+
+.log-time-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.log-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.log-sync-dot.synced {
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
+}
+
+.log-sync-dot.local {
+  background: #94a3b8;
 }
 
 /* Modal Simulación de Error 404 */

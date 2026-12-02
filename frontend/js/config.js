@@ -5,6 +5,8 @@
 
   EduCRUD.DEFAULT_API_URL = "http://localhost:3000";
   EduCRUD.STORAGE_API_KEY = "educrud_api_url";
+  EduCRUD.STORAGE_LOGS_KEY = "educrud_activity_logs";
+  EduCRUD.MAX_ACTIVITY_LOGS = 200;
 
   /**
    * Utilidad para encontrar un registro relacionado comparando IDs como texto
@@ -60,6 +62,8 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
     shieldAlert:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+    history:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
   };
 
   /**

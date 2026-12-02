@@ -13,7 +13,13 @@
       matriculas: [],
       calificaciones: [],
     },
-    httpLogs: [],
+    activityLogs: [],
+    logFilters: {
+      query: "",
+      operation: "all",
+      module: "all",
+      status: "all",
+    },
     loading: true,
     online: false,
     searchQuery: "",
@@ -27,6 +33,8 @@
 
   let searchDebounceTimer = null;
   let searchRequestSeq = 0;
+  let logSeq = 0;
+  let logPersistChain = Promise.resolve();
 
   // Referencias al DOM
   const dom = {};
@@ -36,6 +44,8 @@
     dom.sidebarBackdrop = document.getElementById("sidebar-backdrop");
     dom.navModules = document.getElementById("nav-modules");
     dom.dashboardNavBtn = document.querySelector('.nav-item[data-view="dashboard"]');
+    dom.logsNavBtn = document.querySelector('.nav-item[data-view="logs"]');
+    dom.navLogsCount = document.getElementById("nav-logs-count");
     dom.btnOpenSidebar = document.getElementById("btn-open-sidebar");
     dom.btnCloseSidebar = document.getElementById("btn-close-sidebar");
 
@@ -102,17 +112,203 @@
   }
 
   /* ========================================================================
-     Retroalimentación visual HTTP (200 OK, 201 Created, 404 Not Found, etc.)
+     Logs automáticos de actividad y retroalimentación visual HTTP
      ======================================================================== */
 
-  function getCurrentTimeLabel() {
-    const now = new Date();
-    return now.toLocaleTimeString("es-CO", {
+  function getCurrentDateLabel(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function getCurrentTimeLabel(date = new Date()) {
+    return date.toLocaleTimeString("es-CO", {
       hour12: false,
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
     });
+  }
+
+  function loadLocalLogs() {
+    try {
+      const raw = global.localStorage.getItem(EduCRUD.STORAGE_LOGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveLocalLogs() {
+    try {
+      global.localStorage.setItem(
+        EduCRUD.STORAGE_LOGS_KEY,
+        JSON.stringify(state.activityLogs.slice(0, EduCRUD.MAX_ACTIVITY_LOGS))
+      );
+    } catch {
+      // Ignorar si localStorage no está disponible o lleno
+    }
+  }
+
+  function inferModuleFromPath(path) {
+    const clean = String(path || "").replace(/^\/+/, "");
+    const firstSegment = clean.split(/[/?]/)[0];
+    if (firstSegment && EduCRUD.ENTITY_MAP[firstSegment]) {
+      return firstSegment;
+    }
+    return "sistema";
+  }
+
+  function inferOperation(method, status) {
+    if (status === 404) return "ERROR_404";
+    if (status === 0 || (typeof status === "number" && status >= 400)) return "ERROR";
+    const upper = String(method || "GET").toUpperCase();
+    if (upper === "POST") return "CREAR";
+    if (upper === "PATCH" || upper === "PUT") return "ACTUALIZAR";
+    if (upper === "DELETE") return "ELIMINAR";
+    if (upper === "LOCAL") return "CONFIGURACION";
+    return "CONSULTAR";
+  }
+
+  function updateLogsCountBadge() {
+    if (dom.navLogsCount) {
+      dom.navLogsCount.textContent = String(state.activityLogs.length);
+    }
+  }
+
+  function updateLiveLogsViewIfActive() {
+    updateLogsCountBadge();
+
+    if (state.view === "dashboard" && !state.loading) {
+      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.activityLogs);
+      return;
+    }
+
+    if (state.view === "logs" && !state.loading) {
+      updateLogsKpisInDom();
+      renderLogsTableRegion();
+    }
+  }
+
+  function enqueuePersistLog(entry) {
+    const payload = {
+      clientId: entry.clientId,
+      fecha: entry.fecha,
+      hora: entry.hora,
+      timestamp: entry.timestamp,
+      operacion: entry.operacion,
+      modulo: entry.modulo,
+      metodo: entry.metodo,
+      endpoint: entry.endpoint,
+      codigoHttp: entry.codigoHttp,
+      estadoHttp: entry.estadoHttp,
+      registroId: entry.registroId,
+      titulo: entry.titulo,
+      detalle: entry.detalle,
+      duracionMs: entry.duracionMs,
+      origen: entry.origen,
+    };
+
+    logPersistChain = logPersistChain
+      .then(async () => {
+        try {
+          const saved = await EduCRUD.api.createLog(payload);
+          if (saved && saved.data && saved.data.id !== undefined) {
+            entry.id = saved.data.id;
+            entry.persistidoServidor = true;
+            saveLocalLogs();
+            if (state.view === "logs" && !state.loading) {
+              updateLogsKpisInDom();
+              renderLogsTableRegion();
+            }
+          }
+        } catch {
+          // Si json-server está apagado o sin colección /logs, se mantiene en localStorage sin bloquear
+        }
+      })
+      .catch(() => {});
+  }
+
+  function logActivity({
+    operation,
+    module,
+    method = "LOCAL",
+    endpoint = "—",
+    status = null,
+    statusLabel = "LOCAL",
+    recordId = null,
+    title = "Actividad registrada",
+    detail = "",
+    durationMs = null,
+    persist = true,
+  }) {
+    const now = new Date();
+    const resolvedOp = operation || inferOperation(method, status);
+    const resolvedModule = module || inferModuleFromPath(endpoint);
+    const entry = {
+      id: null,
+      clientId: `log-${now.getTime()}-${++logSeq}`,
+      fecha: getCurrentDateLabel(now),
+      hora: getCurrentTimeLabel(now),
+      timestamp: now.toISOString(),
+      operacion: resolvedOp,
+      modulo: resolvedModule,
+      metodo: String(method || "LOCAL").toUpperCase(),
+      endpoint,
+      codigoHttp: status,
+      estadoHttp: statusLabel,
+      registroId: recordId !== undefined ? recordId : null,
+      titulo: title,
+      detalle: detail,
+      duracionMs: durationMs,
+      origen: "automatico",
+      persistidoServidor: false,
+    };
+
+    state.activityLogs.unshift(entry);
+    if (state.activityLogs.length > EduCRUD.MAX_ACTIVITY_LOGS) {
+      state.activityLogs.length = EduCRUD.MAX_ACTIVITY_LOGS;
+    }
+
+    saveLocalLogs();
+    updateLiveLogsViewIfActive();
+
+    if (persist) {
+      enqueuePersistLog(entry);
+    }
+
+    return entry;
+  }
+
+  async function syncServerLogs() {
+    try {
+      const res = await EduCRUD.api.getLogs();
+      const serverLogs = (res.data || []).map((item) => ({
+        ...item,
+        clientId: item.clientId || `srv-${item.id}`,
+        persistidoServidor: true,
+      }));
+
+      const mergedMap = new Map();
+      [...serverLogs, ...state.activityLogs].forEach((item) => {
+        const key = item.clientId || (item.id !== null && item.id !== undefined ? `srv-${item.id}` : `${item.timestamp}-${item.endpoint}`);
+        const existing = mergedMap.get(key);
+        if (!existing || (!existing.persistidoServidor && item.persistidoServidor)) {
+          mergedMap.set(key, item);
+        }
+      });
+
+      state.activityLogs = Array.from(mergedMap.values())
+        .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")))
+        .slice(0, EduCRUD.MAX_ACTIVITY_LOGS);
+
+      saveLocalLogs();
+      updateLiveLogsViewIfActive();
+    } catch {
+      // Si /logs aún no existe en json-server, se usan los logs locales sin error
+    }
   }
 
   function getFeedbackPresentation(status, method) {
@@ -155,17 +351,19 @@
   function renderHttpFeedbackBanner(entry) {
     if (!dom.httpFeedbackBanner) return;
 
-    const pres = getFeedbackPresentation(entry.status, entry.method);
-    const badgeClass = EduCRUD.ui.getHttpBadgeClass(entry.status, entry.method);
+    const pres = getFeedbackPresentation(entry.codigoHttp, entry.metodo);
+    const badgeClass = EduCRUD.ui.getHttpBadgeClass(entry.codigoHttp, entry.metodo);
 
     dom.httpFeedbackBanner.className = `http-feedback-banner ${pres.bannerVariant}`;
     dom.httpFeedbackIcon.innerHTML = pres.icon;
     dom.httpFeedbackBadge.className = `http-badge ${badgeClass}`;
-    dom.httpFeedbackBadge.textContent = entry.statusLabel;
-    dom.httpFeedbackEndpoint.textContent = `${entry.method} ${entry.path}`;
-    dom.httpFeedbackMeta.textContent = `${entry.timestamp} · ${entry.durationMs} ms`;
-    dom.httpFeedbackTitle.textContent = `${entry.title}: `;
-    dom.httpFeedbackMessage.textContent = entry.message;
+    dom.httpFeedbackBadge.textContent = entry.estadoHttp;
+    dom.httpFeedbackEndpoint.textContent = `${entry.metodo} ${entry.endpoint}`;
+    dom.httpFeedbackMeta.textContent = `${entry.hora}${
+      entry.duracionMs !== null && entry.duracionMs !== undefined ? ` · ${entry.duracionMs} ms` : ""
+    }`;
+    dom.httpFeedbackTitle.textContent = `${entry.titulo}: `;
+    dom.httpFeedbackMessage.textContent = entry.detalle;
 
     // Reiniciar animación sutil para evidenciar cada actualización
     dom.httpFeedbackBanner.classList.remove("feedback-pulse");
@@ -181,6 +379,9 @@
     durationMs = 1,
     title = "Respuesta HTTP",
     message = "",
+    operation,
+    module,
+    recordId = null,
     toastType,
     showToast = true,
   }) {
@@ -188,21 +389,19 @@
     const upperMethod = String(method || "GET").toUpperCase();
     const pres = getFeedbackPresentation(status, upperMethod);
 
-    const entry = {
+    const entry = logActivity({
+      operation: operation || inferOperation(upperMethod, status),
+      module: module || inferModuleFromPath(path),
+      method: upperMethod,
+      endpoint: path,
       status,
       statusLabel: resolvedLabel,
-      method: upperMethod,
-      path,
-      durationMs,
+      recordId,
       title,
-      message,
-      timestamp: getCurrentTimeLabel(),
-    };
-
-    state.httpLogs.unshift(entry);
-    if (state.httpLogs.length > 15) {
-      state.httpLogs.length = 15;
-    }
+      detail: message,
+      durationMs,
+      persist: status !== 0,
+    });
 
     renderHttpFeedbackBanner(entry);
 
@@ -213,10 +412,6 @@
         method: upperMethod,
         path,
       });
-    }
-
-    if (state.view === "dashboard" && !state.loading) {
-      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.httpLogs);
     }
 
     return entry;
@@ -247,26 +442,13 @@
     updateConnectionUI("checking");
     renderCurrentView();
 
+    let result;
     try {
-      const result = await EduCRUD.api.fetchAllResources();
+      result = await EduCRUD.api.fetchAllResources();
       state.db = result.db;
       state.online = true;
       updateConnectionUI("online");
-      state.loading = false;
-      renderSidebar();
-      renderCurrentView();
-
-      recordHttpFeedback({
-        status: result.status,
-        statusLabel: result.statusLabel,
-        method: result.method,
-        path: result.path,
-        durationMs: result.durationMs,
-        title: "Consulta exitosa",
-        message: `Se cargaron ${result.totalRecords} registro(s) desde ${result.collectionsCount} colecciones del servidor.`,
-        toastType: "info",
-        showToast: showSuccessToast,
-      });
+      await syncServerLogs();
     } catch (error) {
       state.online = false;
       state.loading = false;
@@ -286,7 +468,26 @@
         showToast: true,
       });
       console.error("[EduCRUD] Error cargando datos:", error);
+      return;
     }
+
+    state.loading = false;
+    renderSidebar();
+    renderCurrentView();
+
+    recordHttpFeedback({
+      status: result.status,
+      statusLabel: result.statusLabel,
+      method: result.method,
+      path: result.path,
+      durationMs: result.durationMs,
+      operation: "CONSULTAR",
+      module: "sistema",
+      title: "Consulta general exitosa",
+      message: `Se cargaron ${result.totalRecords} registro(s) desde ${result.collectionsCount} colecciones del servidor.`,
+      toastType: "info",
+      showToast: showSuccessToast,
+    });
   }
 
   /* ========================================================================
@@ -300,6 +501,10 @@
 
   function renderSidebar() {
     dom.dashboardNavBtn.classList.toggle("active", state.view === "dashboard");
+    if (dom.logsNavBtn) {
+      dom.logsNavBtn.classList.toggle("active", state.view === "logs");
+    }
+    updateLogsCountBadge();
     EduCRUD.ui.renderSidebarModules(dom.navModules, state.view, state.db);
   }
 
@@ -361,7 +566,7 @@
   }
 
   function navigateTo(view) {
-    if (view !== "dashboard" && !EduCRUD.ENTITY_MAP[view]) return;
+    if (view !== "dashboard" && view !== "logs" && !EduCRUD.ENTITY_MAP[view]) return;
     if (searchDebounceTimer) {
       global.clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
@@ -377,8 +582,10 @@
     renderSidebar();
     renderCurrentView();
 
-    if (view !== "dashboard") {
+    if (view !== "dashboard" && view !== "logs") {
       refreshSingleModuleFromServer(view);
+    } else if (view === "logs" && state.online) {
+      syncServerLogs();
     }
   }
 
@@ -386,6 +593,13 @@
     if (state.view === "dashboard") {
       dom.pageTitle.textContent = "Panel Resumen";
       dom.pageSubtitle.textContent = "Vista general de los 6 módulos de message.json";
+      dom.btnPrimaryAction.classList.add("hidden");
+      return;
+    }
+
+    if (state.view === "logs") {
+      dom.pageTitle.textContent = "Logs de Actividad";
+      dom.pageSubtitle.textContent = "Registro automático de todas las operaciones del CRUD y respuestas del servidor";
       dom.btnPrimaryAction.classList.add("hidden");
       return;
     }
@@ -632,6 +846,8 @@
         method: res.method,
         path: res.path,
         durationMs: res.durationMs,
+        operation: "BUSCAR",
+        module: entityKey,
         title: `Búsqueda en ${entity.label}`,
         message: `Consulta exitosa: ${refreshedRows.length} coincidencia(s) encontrada(s) para "${searchedLabel}".`,
         toastType: "info",
@@ -691,7 +907,14 @@
     }
 
     if (state.view === "dashboard") {
-      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.httpLogs);
+      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.activityLogs);
+      return;
+    }
+
+    if (state.view === "logs") {
+      dom.mainContent.innerHTML = EduCRUD.ui.renderActivityLogsShell(state.activityLogs, state.logFilters);
+      renderLogsTableRegion();
+      bindLogsToolbarEvents();
       return;
     }
 
@@ -699,6 +922,295 @@
     dom.mainContent.innerHTML = EduCRUD.ui.renderCrudShell(entity, state);
     renderCrudTableRegion();
     bindCrudToolbarEvents();
+  }
+
+  /* ========================================================================
+     Vista de Logs de Actividad (filtros, exportación y limpieza)
+     ======================================================================== */
+
+  function getFilteredActivityLogs() {
+    const q = state.logFilters.query.trim().toLowerCase();
+    const op = state.logFilters.operation;
+    const mod = state.logFilters.module;
+    const status = state.logFilters.status;
+
+    return state.activityLogs.filter((entry) => {
+      if (op !== "all" && entry.operacion !== op) return false;
+      if (mod !== "all" && entry.modulo !== mod) return false;
+
+      if (status !== "all") {
+        if (status === "200" && entry.codigoHttp !== 200) return false;
+        if (status === "201" && entry.codigoHttp !== 201) return false;
+        if (status === "404" && entry.codigoHttp !== 404) return false;
+        if (
+          status === "error" &&
+          !(entry.codigoHttp === 0 || (typeof entry.codigoHttp === "number" && entry.codigoHttp >= 400 && entry.codigoHttp !== 404))
+        ) {
+          return false;
+        }
+        if (status === "local" && entry.codigoHttp !== null && entry.codigoHttp !== undefined) return false;
+      }
+
+      if (q) {
+        const haystack = [
+          entry.fecha,
+          entry.hora,
+          entry.operacion,
+          entry.modulo,
+          entry.metodo,
+          entry.endpoint,
+          entry.estadoHttp,
+          entry.registroId,
+          entry.titulo,
+          entry.detalle,
+        ]
+          .filter((v) => v !== null && v !== undefined)
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }
+
+  function updateLogsKpisInDom() {
+    const logs = state.activityLogs;
+    const elTotal = document.getElementById("logs-kpi-total");
+    const elPersisted = document.getElementById("logs-kpi-persisted");
+    const elReads = document.getElementById("logs-kpi-reads");
+    const elWrites = document.getElementById("logs-kpi-writes");
+    const elErrors = document.getElementById("logs-kpi-errors");
+
+    if (elTotal) elTotal.textContent = String(logs.length);
+    if (elPersisted) {
+      const persisted = logs.filter((l) => l.persistidoServidor).length;
+      elPersisted.textContent = `${persisted} guardado(s) en servidor`;
+    }
+    if (elReads) {
+      elReads.textContent = String(
+        logs.filter((l) => l.operacion === "CONSULTAR" || l.operacion === "BUSCAR").length
+      );
+    }
+    if (elWrites) {
+      elWrites.textContent = String(
+        logs.filter(
+          (l) => l.operacion === "CREAR" || l.operacion === "ACTUALIZAR" || l.operacion === "ELIMINAR"
+        ).length
+      );
+    }
+    if (elErrors) {
+      elErrors.textContent = String(
+        logs.filter((l) => l.operacion === "ERROR_404" || l.operacion === "ERROR").length
+      );
+    }
+  }
+
+  function renderLogsTableRegion() {
+    const region = document.getElementById("logs-table-region");
+    const pill = document.getElementById("logs-results-pill");
+    if (!region) return;
+
+    const filtered = getFilteredActivityLogs();
+    const total = state.activityLogs.length;
+
+    if (pill) {
+      pill.textContent =
+        filtered.length === total
+          ? `${total} evento${total === 1 ? "" : "s"}`
+          : `${filtered.length} de ${total} eventos`;
+    }
+
+    region.innerHTML = EduCRUD.ui.renderActivityLogsTable(filtered);
+  }
+
+  function bindLogsToolbarEvents() {
+    const searchInput = document.getElementById("logs-search-input");
+    const searchClear = document.getElementById("logs-search-clear");
+    const opFilter = document.getElementById("logs-op-filter");
+    const modFilter = document.getElementById("logs-module-filter");
+    const statusFilter = document.getElementById("logs-status-filter");
+    const exportJsonBtn = document.getElementById("btn-export-logs-json");
+    const exportCsvBtn = document.getElementById("btn-export-logs-csv");
+    const clearLogsBtn = document.getElementById("btn-clear-logs");
+
+    if (searchInput) {
+      searchInput.addEventListener("input", (event) => {
+        state.logFilters.query = event.target.value;
+        if (searchClear) {
+          searchClear.classList.toggle("hidden", !state.logFilters.query);
+        }
+        renderLogsTableRegion();
+      });
+    }
+
+    if (searchClear && searchInput) {
+      searchClear.addEventListener("click", () => {
+        state.logFilters.query = "";
+        searchInput.value = "";
+        searchClear.classList.add("hidden");
+        searchInput.focus();
+        renderLogsTableRegion();
+      });
+    }
+
+    if (opFilter) {
+      opFilter.addEventListener("change", (event) => {
+        state.logFilters.operation = event.target.value;
+        renderLogsTableRegion();
+      });
+    }
+
+    if (modFilter) {
+      modFilter.addEventListener("change", (event) => {
+        state.logFilters.module = event.target.value;
+        renderLogsTableRegion();
+      });
+    }
+
+    if (statusFilter) {
+      statusFilter.addEventListener("change", (event) => {
+        state.logFilters.status = event.target.value;
+        renderLogsTableRegion();
+      });
+    }
+
+    if (exportJsonBtn) {
+      exportJsonBtn.addEventListener("click", handleExportLogsJson);
+    }
+
+    if (exportCsvBtn) {
+      exportCsvBtn.addEventListener("click", handleExportLogsCsv);
+    }
+
+    if (clearLogsBtn) {
+      clearLogsBtn.addEventListener("click", handleClearLogs);
+    }
+  }
+
+  function triggerFileDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleExportLogsJson() {
+    const rows = getFilteredActivityLogs();
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+    triggerFileDownload(blob, "logs-actividad.json");
+
+    logActivity({
+      operation: "EXPORTAR",
+      module: "sistema",
+      method: "LOCAL",
+      endpoint: "/logs (JSON)",
+      status: null,
+      statusLabel: "LOCAL",
+      title: "Exportación de logs JSON",
+      detail: `Se descargaron ${rows.length} evento(s) en logs-actividad.json.`,
+    });
+    EduCRUD.ui.showToast(`Se exportaron ${rows.length} log(s) en JSON`, "info");
+  }
+
+  function handleExportLogsCsv() {
+    const rows = getFilteredActivityLogs();
+    const headers = [
+      "Fecha",
+      "Hora",
+      "Operacion",
+      "Modulo",
+      "Metodo",
+      "Endpoint",
+      "CodigoHTTP",
+      "EstadoHTTP",
+      "RegistroID",
+      "Titulo",
+      "Detalle",
+      "DuracionMs",
+    ];
+
+    const escapeCsv = (val) => {
+      const str = val === null || val === undefined ? "" : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const lines = [
+      headers.join(","),
+      ...rows.map((r) =>
+        [
+          r.fecha,
+          r.hora,
+          r.operacion,
+          r.modulo,
+          r.metodo,
+          r.endpoint,
+          r.codigoHttp ?? "",
+          r.estadoHttp ?? "",
+          r.registroId ?? "",
+          r.titulo ?? "",
+          r.detalle ?? "",
+          r.duracionMs ?? "",
+        ]
+          .map(escapeCsv)
+          .join(",")
+      ),
+    ];
+
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    triggerFileDownload(blob, "logs-actividad.csv");
+
+    logActivity({
+      operation: "EXPORTAR",
+      module: "sistema",
+      method: "LOCAL",
+      endpoint: "/logs (CSV)",
+      status: null,
+      statusLabel: "LOCAL",
+      title: "Exportación de logs CSV",
+      detail: `Se descargaron ${rows.length} evento(s) en logs-actividad.csv.`,
+    });
+    EduCRUD.ui.showToast(`Se exportaron ${rows.length} log(s) en CSV`, "info");
+  }
+
+  async function handleClearLogs() {
+    if (!state.activityLogs.length) return;
+    const confirmed = global.confirm(
+      "¿Deseas limpiar todo el historial de logs de actividad (navegador y servidor)?"
+    );
+    if (!confirmed) return;
+
+    const toDeleteIds = state.activityLogs
+      .filter((entry) => entry.persistidoServidor && entry.id !== null && entry.id !== undefined)
+      .map((entry) => entry.id);
+
+    state.activityLogs = [];
+    saveLocalLogs();
+    updateLiveLogsViewIfActive();
+
+    for (const id of toDeleteIds) {
+      try {
+        await EduCRUD.api.deleteLog(id);
+      } catch {
+        // Continuar limpiando los demás
+      }
+    }
+
+    logActivity({
+      operation: "CONFIGURACION",
+      module: "sistema",
+      method: "LOCAL",
+      endpoint: "/logs",
+      status: null,
+      statusLabel: "LOCAL",
+      title: "Historial de logs reiniciado",
+      detail: "Se limpió el historial anterior de logs de actividad.",
+    });
+    EduCRUD.ui.showToast("Historial de logs limpiado correctamente", "info");
   }
 
   function bindCrudToolbarEvents() {
@@ -765,14 +1277,18 @@
     if (!entity) return;
     const rows = getFilteredAndSortedRows(entity);
     const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${entity.key}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerFileDownload(blob, `${entity.key}.json`);
+
+    logActivity({
+      operation: "EXPORTAR",
+      module: entity.key,
+      method: "LOCAL",
+      endpoint: `/${entity.key} (JSON)`,
+      status: null,
+      statusLabel: "LOCAL",
+      title: `Exportación de ${entity.label}`,
+      detail: `Se descargaron ${rows.length} registro(s) en ${entity.key}.json.`,
+    });
     EduCRUD.ui.showToast(`Archivo ${entity.key}.json descargado`, "info");
   }
 
@@ -941,19 +1457,26 @@
           method: opResponse.method,
           path: opResponse.path,
           durationMs: opResponse.durationMs,
+          operation: "ACTUALIZAR",
+          module: entityKey,
+          recordId: id,
           title: `${entity.singular} actualizado`,
           message: `El registro #${id} de ${entity.label} se actualizó correctamente en el servidor.`,
           toastType: "success",
           showToast: true,
         });
       } else {
-        const createdId = opResponse.data && opResponse.data.id !== undefined ? ` (ID #${opResponse.data.id})` : "";
+        const createdIdValue = opResponse.data && opResponse.data.id !== undefined ? opResponse.data.id : null;
+        const createdId = createdIdValue !== null ? ` (ID #${createdIdValue})` : "";
         recordHttpFeedback({
           status: opResponse.status,
           statusLabel: opResponse.statusLabel,
           method: opResponse.method,
           path: opResponse.path,
           durationMs: opResponse.durationMs,
+          operation: "CREAR",
+          module: entityKey,
+          recordId: createdIdValue,
           title: `${entity.singular} registrado`,
           message: `Nuevo registro creado y guardado en /${entityKey}${createdId}.`,
           toastType: "success",
@@ -1007,6 +1530,9 @@
         method: res.method,
         path: res.path,
         durationMs: res.durationMs,
+        operation: "CONSULTAR",
+        module: entityKey,
+        recordId: item.id,
         title: "Consulta por ID exitosa",
         message: `Se consultó el detalle de ${entity.singular} #${item.id} desde el servidor.`,
         toastType: "info",
@@ -1111,6 +1637,9 @@
         method: delResponse.method,
         path: delResponse.path,
         durationMs: delResponse.durationMs,
+        operation: "ELIMINAR",
+        module: entityKey,
+        recordId: id,
         title: `${entity.singular} eliminado`,
         message: `El registro #${id} de ${entity.label} fue eliminado correctamente del servidor.`,
         toastType: "success",
@@ -1217,6 +1746,9 @@
         method: res.method,
         path: res.path,
         durationMs: res.durationMs,
+        operation: "CONSULTAR",
+        module: entity ? entity.key : "sistema",
+        recordId: recordId || null,
         title: "Prueba controlada exitosa",
         message: friendlyMessage,
         toastType: "info",
@@ -1257,6 +1789,9 @@
         method: error.method || upperMethod,
         path: error.path || path,
         durationMs: error.durationMs ?? 0,
+        operation: is404 ? "ERROR_404" : "ERROR",
+        module: entity ? entity.key : "sistema",
+        recordId: recordId || null,
         title: is404 ? "Error 404 capturado" : "Error capturado",
         message: friendlyMessage,
         toastType: is404 ? "warning" : "error",
@@ -1312,7 +1847,7 @@
       dom.httpFeedbackBanner.classList.add("hidden");
     });
     dom.btnPrimaryAction.addEventListener("click", () => {
-      if (state.view !== "dashboard") {
+      if (state.view !== "dashboard" && state.view !== "logs") {
         openFormModal(state.view, "create");
       }
     });
@@ -1381,7 +1916,7 @@
 
       // Acciones de fila (Ver, Editar, Eliminar)
       const actionBtn = event.target.closest("[data-action][data-id]");
-      if (actionBtn && state.view !== "dashboard") {
+      if (actionBtn && state.view !== "dashboard" && state.view !== "logs") {
         const { action, id } = actionBtn.dataset;
         if (action === "view") openDetailModal(state.view, id);
         if (action === "edit") openFormModal(state.view, "edit", id);
@@ -1444,8 +1979,18 @@
 
     dom.settingsForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      EduCRUD.api.setBaseUrl(dom.inputApiUrl.value);
+      const newUrl = EduCRUD.api.setBaseUrl(dom.inputApiUrl.value);
       closeModal(dom.settingsModal);
+      logActivity({
+        operation: "CONFIGURACION",
+        module: "sistema",
+        method: "LOCAL",
+        endpoint: newUrl,
+        status: null,
+        statusLabel: "LOCAL",
+        title: "URL del servidor actualizada",
+        detail: `Se configuró el backend en ${newUrl}.`,
+      });
       loadAllData(true);
     });
 
@@ -1476,6 +2021,7 @@
      ======================================================================== */
 
   document.addEventListener("DOMContentLoaded", () => {
+    state.activityLogs = loadLocalLogs();
     cacheDom();
     bindGlobalEvents();
     renderSidebar();

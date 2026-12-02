@@ -184,5 +184,43 @@
       "id": "sUyhHA10lEs"
     }
   ],
+  "logs": [
+    {
+      "clientId": "log-1796243616914-1",
+      "fecha": "2026-12-02",
+      "hora": "15:33:36",
+      "timestamp": "2026-12-02T20:33:36.914Z",
+      "operacion": "CONSULTAR",
+      "modulo": "sistema",
+      "metodo": "GET",
+      "endpoint": "/(6 colecciones)",
+      "codigoHttp": 200,
+      "estadoHttp": "200 OK",
+      "registroId": null,
+      "titulo": "Consulta general exitosa",
+      "detalle": "Se cargaron 21 registro(s) desde 6 colecciones del servidor.",
+      "duracionMs": 55,
+      "origen": "automatico",
+      "id": "foe0X3D0zH8"
+    },
+    {
+      "clientId": "log-1796243630540-2",
+      "fecha": "2026-12-02",
+      "hora": "15:33:50",
+      "timestamp": "2026-12-02T20:33:50.540Z",
+      "operacion": "ERROR_404",
+      "modulo": "programas",
+      "metodo": "GET",
+      "endpoint": "/programas/999999",
+      "codigoHttp": 404,
+      "estadoHttp": "404 Not Found",
+      "registroId": "999999",
+      "titulo": "Error 404 capturado",
+      "detalle": "No existe ningún registro con el ID \"999999\" en Programas. El servidor devolvió 404 Not Found y la alerta se mostró sin bloquear la aplicación.",
+      "duracionMs": 20,
+      "origen": "automatico",
+      "id": "TrFuIZQ0qtc"
+    }
+  ],
   "$schema": "./node_modules/json-server/schema.json"
 }

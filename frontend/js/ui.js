@@ -57,6 +57,7 @@
   }
 
   function getHttpBadgeClass(status, method) {
+    if (status === null || status === undefined || status === "LOCAL") return "http-badge-local";
     if (status === 201) return "http-badge-created";
     if (status >= 200 && status < 300) {
       return String(method || "").toUpperCase() === "GET" ? "http-badge-ok-get" : "http-badge-ok";
@@ -67,7 +68,9 @@
 
   function renderHttpStatusBadge(status, statusLabel, method) {
     const cls = getHttpBadgeClass(status, method);
-    const label = statusLabel || (status ? `HTTP ${status}` : "Sin conexión");
+    const label =
+      statusLabel ||
+      (status === null || status === undefined ? "LOCAL" : status ? `HTTP ${status}` : "Sin conexión");
     return `<span class="http-badge ${cls}">${escapeHtml(label)}</span>`;
   }
 
@@ -75,6 +78,29 @@
     const upper = String(method || "GET").toUpperCase();
     const cls = `method-${upper.toLowerCase()}`;
     return `<span class="http-method-pill ${cls}">${escapeHtml(upper)}</span>`;
+  }
+
+  function renderOperationBadge(operation) {
+    const op = String(operation || "CONSULTAR").toUpperCase();
+    const metaMap = {
+      CREAR: { label: "Crear", cls: "op-crear" },
+      CONSULTAR: { label: "Consultar", cls: "op-consultar" },
+      BUSCAR: { label: "Buscar", cls: "op-buscar" },
+      ACTUALIZAR: { label: "Actualizar", cls: "op-actualizar" },
+      ELIMINAR: { label: "Eliminar", cls: "op-eliminar" },
+      ERROR_404: { label: "Error 404", cls: "op-error-404" },
+      ERROR: { label: "Error", cls: "op-error" },
+      EXPORTAR: { label: "Exportar", cls: "op-exportar" },
+      CONFIGURACION: { label: "Configuración", cls: "op-config" },
+    };
+    const meta = metaMap[op] || { label: op, cls: "op-consultar" };
+    return `<span class="op-pill ${meta.cls}">${escapeHtml(meta.label)}</span>`;
+  }
+
+  function formatModuleLabel(moduleKey) {
+    if (!moduleKey || moduleKey === "sistema") return "Sistema";
+    const entity = EduCRUD.ENTITY_MAP[moduleKey];
+    return entity ? entity.label : moduleKey;
   }
 
   function renderCell(col, item, db) {
@@ -295,19 +321,27 @@
           .map(
             (entry) => `
               <tr>
-                <td>${renderHttpMethodPill(entry.method)}</td>
-                <td><code class="cell-mono">${escapeHtml(entry.path)}</code></td>
-                <td>${renderHttpStatusBadge(entry.status, entry.statusLabel, entry.method)}</td>
+                <td>${renderOperationBadge(entry.operacion)}</td>
+                <td><span class="badge badge-neutral">${escapeHtml(formatModuleLabel(entry.modulo))}</span></td>
                 <td>
-                  <span class="cell-primary">${escapeHtml(entry.title)}</span>
-                  <span class="cell-secondary">${escapeHtml(entry.message)}</span>
+                  <div class="log-endpoint-cell">
+                    ${renderHttpMethodPill(entry.metodo)}
+                    <code class="cell-mono">${escapeHtml(entry.endpoint)}</code>
+                  </div>
                 </td>
-                <td class="cell-mono text-right">${escapeHtml(entry.timestamp)} · ${escapeHtml(entry.durationMs)} ms</td>
+                <td>${renderHttpStatusBadge(entry.codigoHttp, entry.estadoHttp, entry.metodo)}</td>
+                <td>
+                  <span class="cell-primary">${escapeHtml(entry.titulo)}</span>
+                  <span class="cell-secondary">${escapeHtml(entry.detalle)}</span>
+                </td>
+                <td class="cell-mono text-right">${escapeHtml(entry.hora)}${
+                  entry.duracionMs !== null && entry.duracionMs !== undefined ? ` · ${escapeHtml(entry.duracionMs)} ms` : ""
+                }</td>
               </tr>
             `
           )
           .join("")
-      : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px">Aún no se han registrado operaciones HTTP en esta sesión.</td></tr>`;
+      : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px">Aún no se han registrado operaciones en esta sesión.</td></tr>`;
 
     return `
       <section class="kpi-grid" aria-label="Indicadores principales">
@@ -331,8 +365,8 @@
         <article class="panel-card span-12">
           <div class="panel-header panel-header-wrap">
             <div>
-              <h2 class="panel-title">Monitor de respuestas HTTP y prueba de errores</h2>
-              <p class="panel-subtitle">Registro en tiempo real según el código devuelto por json-server (200 OK, 201 Created, 404 Not Found)</p>
+              <h2 class="panel-title">Logs automáticos de actividad y respuestas HTTP</h2>
+              <p class="panel-subtitle">Auditoría automática en tiempo real de todas las operaciones del CRUD (200 OK, 201 Created, 404 Not Found)</p>
             </div>
             <div class="panel-actions">
               <button class="btn btn-warning-outline btn-sm" data-quick-404="true" type="button">
@@ -343,6 +377,10 @@
                 ${EduCRUD.ICONS.activity}
                 <span>Prueba controlada</span>
               </button>
+              <button class="btn btn-primary btn-sm" data-nav-target="logs" type="button">
+                ${EduCRUD.ICONS.history}
+                <span>Ver historial (${httpLogs.length})</span>
+              </button>
             </div>
           </div>
           <div class="panel-body no-pad">
@@ -350,10 +388,11 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Método</th>
-                    <th>Endpoint</th>
+                    <th>Operación</th>
+                    <th>Módulo</th>
+                    <th>Método / Endpoint</th>
                     <th>Código HTTP</th>
-                    <th>Resultado de la operación</th>
+                    <th>Detalle de la actividad</th>
                     <th class="text-right">Hora / Tiempo</th>
                   </tr>
                 </thead>
@@ -819,6 +858,203 @@
     return `<div class="detail-list">${items.join("")}</div>`;
   }
 
+  function renderActivityLogsShell(logs, filters) {
+    const total = logs.length;
+    const lecturas = logs.filter((l) => l.operacion === "CONSULTAR" || l.operacion === "BUSCAR").length;
+    const escrituras = logs.filter(
+      (l) => l.operacion === "CREAR" || l.operacion === "ACTUALIZAR" || l.operacion === "ELIMINAR"
+    ).length;
+    const errores = logs.filter((l) => l.operacion === "ERROR_404" || l.operacion === "ERROR").length;
+    const persistedCount = logs.filter((l) => l.persistidoServidor).length;
+
+    const moduleOptions = [
+      `<option value="all" ${filters.module === "all" ? "selected" : ""}>Todos los módulos</option>`,
+      `<option value="sistema" ${filters.module === "sistema" ? "selected" : ""}>Sistema</option>`,
+      ...EduCRUD.ENTITIES.map(
+        (e) =>
+          `<option value="${escapeHtml(e.key)}" ${filters.module === e.key ? "selected" : ""}>${escapeHtml(
+            e.label
+          )}</option>`
+      ),
+    ].join("");
+
+    return `
+      <section class="kpi-grid logs-kpi-grid" aria-label="Resumen de logs de actividad">
+        <div class="kpi-card kpi-static">
+          <div class="kpi-top">
+            <span class="kpi-label">Total de eventos</span>
+            <span class="kpi-icon blue" aria-hidden="true">${EduCRUD.ICONS.history}</span>
+          </div>
+          <div class="kpi-value" id="logs-kpi-total">${total}</div>
+          <div class="kpi-meta" id="logs-kpi-persisted">${persistedCount} guardado(s) en servidor</div>
+        </div>
+        <div class="kpi-card kpi-static">
+          <div class="kpi-top">
+            <span class="kpi-label">Consultas y búsquedas</span>
+            <span class="kpi-icon teal" aria-hidden="true">${EduCRUD.ICONS.search}</span>
+          </div>
+          <div class="kpi-value" id="logs-kpi-reads">${lecturas}</div>
+          <div class="kpi-meta">Operaciones GET y filtros</div>
+        </div>
+        <div class="kpi-card kpi-static">
+          <div class="kpi-top">
+            <span class="kpi-label">Escrituras CRUD</span>
+            <span class="kpi-icon emerald" aria-hidden="true">${EduCRUD.ICONS.edit}</span>
+          </div>
+          <div class="kpi-value" id="logs-kpi-writes">${escrituras}</div>
+          <div class="kpi-meta">Crear, actualizar y eliminar</div>
+        </div>
+        <div class="kpi-card kpi-static">
+          <div class="kpi-top">
+            <span class="kpi-label">Errores capturados</span>
+            <span class="kpi-icon warning" aria-hidden="true">${EduCRUD.ICONS.alertTriangle}</span>
+          </div>
+          <div class="kpi-value" id="logs-kpi-errors">${errores}</div>
+          <div class="kpi-meta">404 Not Found y fallos HTTP</div>
+        </div>
+      </section>
+
+      <section class="crud-card">
+        <div class="crud-toolbar">
+          <div class="toolbar-filters">
+            <div class="search-box">
+              ${EduCRUD.ICONS.search}
+              <input
+                id="logs-search-input"
+                type="text"
+                class="search-input"
+                placeholder="Buscar en logs por detalle, endpoint, ID o código..."
+                value="${escapeHtml(filters.query)}"
+                autocomplete="off"
+              />
+              <button
+                id="logs-search-clear"
+                type="button"
+                class="search-clear ${filters.query ? "" : "hidden"}"
+                aria-label="Limpiar búsqueda de logs"
+              >&times;</button>
+            </div>
+
+            <select id="logs-op-filter" class="filter-select" aria-label="Filtrar por operación">
+              <option value="all" ${filters.operation === "all" ? "selected" : ""}>Todas las operaciones</option>
+              <option value="CREAR" ${filters.operation === "CREAR" ? "selected" : ""}>Crear (POST)</option>
+              <option value="CONSULTAR" ${filters.operation === "CONSULTAR" ? "selected" : ""}>Consultar (GET)</option>
+              <option value="BUSCAR" ${filters.operation === "BUSCAR" ? "selected" : ""}>Buscar</option>
+              <option value="ACTUALIZAR" ${filters.operation === "ACTUALIZAR" ? "selected" : ""}>Actualizar (PATCH)</option>
+              <option value="ELIMINAR" ${filters.operation === "ELIMINAR" ? "selected" : ""}>Eliminar (DELETE)</option>
+              <option value="ERROR_404" ${filters.operation === "ERROR_404" ? "selected" : ""}>Error 404</option>
+              <option value="ERROR" ${filters.operation === "ERROR" ? "selected" : ""}>Otros errores</option>
+              <option value="EXPORTAR" ${filters.operation === "EXPORTAR" ? "selected" : ""}>Exportar</option>
+              <option value="CONFIGURACION" ${filters.operation === "CONFIGURACION" ? "selected" : ""}>Configuración</option>
+            </select>
+
+            <select id="logs-module-filter" class="filter-select" aria-label="Filtrar por módulo">
+              ${moduleOptions}
+            </select>
+
+            <select id="logs-status-filter" class="filter-select" aria-label="Filtrar por código HTTP">
+              <option value="all" ${filters.status === "all" ? "selected" : ""}>Todos los códigos</option>
+              <option value="200" ${filters.status === "200" ? "selected" : ""}>200 OK</option>
+              <option value="201" ${filters.status === "201" ? "selected" : ""}>201 Created</option>
+              <option value="404" ${filters.status === "404" ? "selected" : ""}>404 Not Found</option>
+              <option value="error" ${filters.status === "error" ? "selected" : ""}>Errores / Sin conexión</option>
+              <option value="local" ${filters.status === "local" ? "selected" : ""}>Acciones locales</option>
+            </select>
+          </div>
+
+          <div class="toolbar-right">
+            <span id="logs-results-pill" class="results-pill">0 eventos</span>
+            <button id="btn-export-logs-csv" class="btn btn-secondary btn-sm" type="button" title="Descargar logs en CSV">
+              ${EduCRUD.ICONS.download}
+              <span>CSV</span>
+            </button>
+            <button id="btn-export-logs-json" class="btn btn-secondary btn-sm" type="button" title="Descargar logs en JSON">
+              ${EduCRUD.ICONS.download}
+              <span>JSON</span>
+            </button>
+            <button id="btn-clear-logs" class="btn btn-danger-outline btn-sm" type="button" title="Limpiar historial de logs">
+              ${EduCRUD.ICONS.trash}
+              <span>Limpiar</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="logs-table-region"></div>
+      </section>
+    `;
+  }
+
+  function renderActivityLogsTable(rows) {
+    if (!rows.length) {
+      return `
+        <div class="empty-state">
+          <div class="empty-state-icon">${EduCRUD.ICONS.history}</div>
+          <h3>Sin registros de actividad</h3>
+          <p>No hay logs que coincidan con los filtros seleccionados. Todas las operaciones del CRUD se registran automáticamente aquí.</p>
+        </div>
+      `;
+    }
+
+    const rowsHtml = rows
+      .map((entry) => {
+        const recordBadge =
+          entry.registroId !== null && entry.registroId !== undefined && entry.registroId !== ""
+            ? `<span class="log-record-tag">ID #${escapeHtml(entry.registroId)}</span>`
+            : "";
+        const syncTag = entry.persistidoServidor
+          ? `<span class="log-sync-dot synced" title="Guardado en json-server (/logs)"></span>`
+          : `<span class="log-sync-dot local" title="Guardado localmente en el navegador"></span>`;
+
+        return `
+          <tr>
+            <td class="cell-mono log-time-cell">
+              <div class="log-time-row">${syncTag}<span>${escapeHtml(entry.fecha || "")}</span></div>
+              <span class="cell-secondary">${escapeHtml(entry.hora || "")}${
+                entry.duracionMs !== null && entry.duracionMs !== undefined ? ` · ${escapeHtml(entry.duracionMs)} ms` : ""
+              }</span>
+            </td>
+            <td>${renderOperationBadge(entry.operacion)}</td>
+            <td><span class="badge badge-neutral">${escapeHtml(formatModuleLabel(entry.modulo))}</span></td>
+            <td>
+              <div class="log-endpoint-cell">
+                ${renderHttpMethodPill(entry.metodo)}
+                <code class="cell-mono">${escapeHtml(entry.endpoint || "—")}</code>
+              </div>
+            </td>
+            <td>${renderHttpStatusBadge(entry.codigoHttp, entry.estadoHttp, entry.metodo)}</td>
+            <td>
+              <div class="log-detail-head">
+                <span class="cell-primary">${escapeHtml(entry.titulo || "")}</span>
+                ${recordBadge}
+              </div>
+              <span class="cell-secondary">${escapeHtml(entry.detalle || "")}</span>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Fecha y hora</th>
+              <th>Operación</th>
+              <th>Módulo</th>
+              <th>Método / Endpoint</th>
+              <th>Código HTTP</th>
+              <th>Detalle de la operación</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   function renderErrorTestResult(result) {
     if (!result) return "";
 
@@ -920,11 +1156,14 @@
     getHttpBadgeClass,
     renderHttpStatusBadge,
     renderHttpMethodPill,
+    renderOperationBadge,
     renderSidebarModules,
     renderLoadingState,
     renderDashboard,
     renderCrudShell,
     renderCrudTable,
+    renderActivityLogsShell,
+    renderActivityLogsTable,
     renderFormFields,
     renderDetailModalBody,
     renderErrorTestResult,
