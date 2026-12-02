@@ -85,6 +85,14 @@
         </div>
 
         <div class="topbar-actions">
+          <button id="btn-simulate-404" class="btn btn-warning-outline" type="button" title="Simular petición a recurso inexistente (404 Not Found)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            <span>Probar 404</span>
+          </button>
           <button id="btn-refresh" class="btn btn-secondary" type="button" title="Sincronizar con el servidor">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="23 4 23 10 17 10" />
@@ -114,12 +122,36 @@
           <div>
             <strong>No se pudo conectar con el backend (json-server).</strong>
             <p>
-              Asegúrate de iniciar el servidor en <code>C:\Users\Kevin\OneDrive\Desktop\bcrud</code> ejecutando:
+              Asegúrate de iniciar el servidor dentro de la carpeta <code>server</code> ejecutando:
               <code>npx json-server message.json</code>
             </p>
           </div>
         </div>
         <button id="btn-retry-connection" class="btn btn-secondary btn-sm" type="button">Reintentar</button>
+      </div>
+
+      <!-- Barra dinámica de retroalimentación visual según código HTTP -->
+      <div id="http-feedback-banner" class="http-feedback-banner hidden" role="status" aria-live="polite">
+        <div class="http-feedback-left">
+          <div id="http-feedback-icon" class="http-feedback-icon" aria-hidden="true"></div>
+          <div class="http-feedback-body">
+            <div class="http-feedback-topline">
+              <span id="http-feedback-badge" class="http-badge http-badge-ok">200 OK</span>
+              <code id="http-feedback-endpoint" class="http-endpoint-pill">GET /programas</code>
+              <span id="http-feedback-meta" class="http-feedback-meta"></span>
+            </div>
+            <p class="http-feedback-text">
+              <strong id="http-feedback-title">Operación completada</strong>
+              <span id="http-feedback-message"></span>
+            </p>
+          </div>
+        </div>
+        <button id="btn-close-feedback" class="icon-btn http-feedback-close" type="button" aria-label="Ocultar aviso HTTP" title="Ocultar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </div>
 
       <!-- Área dinámica -->
@@ -237,6 +269,102 @@
           <button id="btn-reset-api-url" class="btn btn-ghost" type="button">Restablecer</button>
           <button class="btn btn-secondary" data-close-modal="settings-modal" type="button">Cancelar</button>
           <button class="btn btn-primary" type="submit">Guardar y conectar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Simulación y Captura de Error 404 -->
+  <div id="error-test-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="error-test-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="delete-header-content">
+          <div class="warning-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <div>
+            <h2 id="error-test-modal-title" class="modal-title">Simulación y captura de error 404</h2>
+            <p class="modal-subtitle">Prueba controlada hacia un recurso o ID inexistente sin bloquear la aplicación</p>
+          </div>
+        </div>
+        <button class="icon-btn" data-close-modal="error-test-modal" type="button" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <form id="error-test-form">
+        <div class="error-test-body">
+          <div class="preset-section">
+            <span class="form-label">Escenarios rápidos de prueba</span>
+            <div class="preset-chips">
+              <button type="button" class="preset-chip active" data-preset-resource="programas" data-preset-id="999999" data-preset-method="GET">
+                ID inexistente (404)
+              </button>
+              <button type="button" class="preset-chip" data-preset-resource="aprendices" data-preset-id="id-no-existe" data-preset-method="GET">
+                Aprendiz inexistente (404)
+              </button>
+              <button type="button" class="preset-chip" data-preset-resource="recurso-inexistente" data-preset-id="" data-preset-method="GET">
+                Colección inexistente (404)
+              </button>
+              <button type="button" class="preset-chip" data-preset-resource="programas" data-preset-id="1" data-preset-method="GET">
+                ID válido para comparar (200 OK)
+              </button>
+            </div>
+          </div>
+
+          <div class="form-grid compact-grid">
+            <div class="form-group">
+              <label for="test-resource" class="form-label">Recurso / Colección</label>
+              <select id="test-resource" name="resource" class="form-select">
+                <option value="programas">programas</option>
+                <option value="aprendices">aprendices</option>
+                <option value="instructores">instructores</option>
+                <option value="cursos">cursos</option>
+                <option value="matriculas">matriculas</option>
+                <option value="calificaciones">calificaciones</option>
+                <option value="recurso-inexistente">recurso-inexistente (ruta falsa)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="test-method" class="form-label">Método HTTP</label>
+              <select id="test-method" name="method" class="form-select">
+                <option value="GET">GET (Consultar)</option>
+                <option value="PATCH">PATCH (Actualizar)</option>
+                <option value="DELETE">DELETE (Eliminar)</option>
+              </select>
+            </div>
+
+            <div class="form-group full-width">
+              <label for="test-record-id" class="form-label">ID a consultar</label>
+              <input
+                id="test-record-id"
+                name="recordId"
+                type="text"
+                class="form-input"
+                value="999999"
+                placeholder="Ej: 999999 o id-inexistente"
+              />
+              <span class="form-hint">Al consultar un ID que no existe, json-server responderá <code>404 Not Found</code> y la app lo capturará de forma segura.</span>
+            </div>
+          </div>
+
+          <div class="request-preview-box">
+            <span class="request-preview-label">Petición real a ejecutar:</span>
+            <code id="test-url-preview" class="request-preview-url">GET http://localhost:3000/programas/999999</code>
+          </div>
+
+          <div id="error-test-result" class="error-test-result hidden" role="alert" aria-live="polite"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-close-modal="error-test-modal" type="button">Cerrar</button>
+          <button id="btn-run-error-test" class="btn btn-warning" type="submit">Ejecutar prueba controlada</button>
         </div>
       </form>
     </div>

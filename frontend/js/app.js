@@ -13,15 +13,20 @@
       matriculas: [],
       calificaciones: [],
     },
+    httpLogs: [],
     loading: true,
     online: false,
     searchQuery: "",
     statusFilter: "all",
+    lastSearchHttp: null,
     sort: { key: "id", dir: "asc" },
     formContext: null, // { entityKey, mode: 'create'|'edit', id: string|null }
     deleteContext: null, // { entityKey, id }
     detailContext: null, // { entityKey, id }
   };
+
+  let searchDebounceTimer = null;
+  let searchRequestSeq = 0;
 
   // Referencias al DOM
   const dom = {};
@@ -36,6 +41,7 @@
 
     dom.pageTitle = document.getElementById("page-title");
     dom.pageSubtitle = document.getElementById("page-subtitle");
+    dom.btnSimulate404 = document.getElementById("btn-simulate-404");
     dom.btnRefresh = document.getElementById("btn-refresh");
     dom.btnPrimaryAction = document.getElementById("btn-primary-action");
     dom.btnPrimaryLabel = document.getElementById("btn-primary-label");
@@ -46,6 +52,16 @@
     dom.btnApiSettings = document.getElementById("btn-api-settings");
     dom.offlineBanner = document.getElementById("offline-banner");
     dom.btnRetryConnection = document.getElementById("btn-retry-connection");
+
+    // Banner dinámico de retroalimentación HTTP
+    dom.httpFeedbackBanner = document.getElementById("http-feedback-banner");
+    dom.httpFeedbackIcon = document.getElementById("http-feedback-icon");
+    dom.httpFeedbackBadge = document.getElementById("http-feedback-badge");
+    dom.httpFeedbackEndpoint = document.getElementById("http-feedback-endpoint");
+    dom.httpFeedbackMeta = document.getElementById("http-feedback-meta");
+    dom.httpFeedbackTitle = document.getElementById("http-feedback-title");
+    dom.httpFeedbackMessage = document.getElementById("http-feedback-message");
+    dom.btnCloseFeedback = document.getElementById("btn-close-feedback");
 
     dom.mainContent = document.getElementById("main-content");
 
@@ -73,6 +89,137 @@
     dom.settingsForm = document.getElementById("settings-form");
     dom.inputApiUrl = document.getElementById("input-api-url");
     dom.btnResetApiUrl = document.getElementById("btn-reset-api-url");
+
+    // Modal de simulación y captura de error 404
+    dom.errorTestModal = document.getElementById("error-test-modal");
+    dom.errorTestForm = document.getElementById("error-test-form");
+    dom.testResource = document.getElementById("test-resource");
+    dom.testMethod = document.getElementById("test-method");
+    dom.testRecordId = document.getElementById("test-record-id");
+    dom.testUrlPreview = document.getElementById("test-url-preview");
+    dom.errorTestResult = document.getElementById("error-test-result");
+    dom.btnRunErrorTest = document.getElementById("btn-run-error-test");
+  }
+
+  /* ========================================================================
+     Retroalimentación visual HTTP (200 OK, 201 Created, 404 Not Found, etc.)
+     ======================================================================== */
+
+  function getCurrentTimeLabel() {
+    const now = new Date();
+    return now.toLocaleTimeString("es-CO", {
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+
+  function getFeedbackPresentation(status, method) {
+    const upperMethod = String(method || "GET").toUpperCase();
+    if (status === 201) {
+      return {
+        bannerVariant: "variant-created",
+        icon: EduCRUD.ICONS.checkCircle,
+        toastType: "success",
+      };
+    }
+    if (status >= 200 && status < 300) {
+      if (upperMethod === "GET") {
+        return {
+          bannerVariant: "variant-ok-get",
+          icon: EduCRUD.ICONS.infoCircle,
+          toastType: "info",
+        };
+      }
+      return {
+        bannerVariant: "variant-ok",
+        icon: EduCRUD.ICONS.checkCircle,
+        toastType: "success",
+      };
+    }
+    if (status === 404) {
+      return {
+        bannerVariant: "variant-notfound",
+        icon: EduCRUD.ICONS.alertTriangle,
+        toastType: "warning",
+      };
+    }
+    return {
+      bannerVariant: "variant-error",
+      icon: EduCRUD.ICONS.xCircle,
+      toastType: "error",
+    };
+  }
+
+  function renderHttpFeedbackBanner(entry) {
+    if (!dom.httpFeedbackBanner) return;
+
+    const pres = getFeedbackPresentation(entry.status, entry.method);
+    const badgeClass = EduCRUD.ui.getHttpBadgeClass(entry.status, entry.method);
+
+    dom.httpFeedbackBanner.className = `http-feedback-banner ${pres.bannerVariant}`;
+    dom.httpFeedbackIcon.innerHTML = pres.icon;
+    dom.httpFeedbackBadge.className = `http-badge ${badgeClass}`;
+    dom.httpFeedbackBadge.textContent = entry.statusLabel;
+    dom.httpFeedbackEndpoint.textContent = `${entry.method} ${entry.path}`;
+    dom.httpFeedbackMeta.textContent = `${entry.timestamp} · ${entry.durationMs} ms`;
+    dom.httpFeedbackTitle.textContent = `${entry.title}: `;
+    dom.httpFeedbackMessage.textContent = entry.message;
+
+    // Reiniciar animación sutil para evidenciar cada actualización
+    dom.httpFeedbackBanner.classList.remove("feedback-pulse");
+    void dom.httpFeedbackBanner.offsetWidth;
+    dom.httpFeedbackBanner.classList.add("feedback-pulse");
+  }
+
+  function recordHttpFeedback({
+    status = 200,
+    statusLabel,
+    method = "GET",
+    path = "/",
+    durationMs = 1,
+    title = "Respuesta HTTP",
+    message = "",
+    toastType,
+    showToast = true,
+  }) {
+    const resolvedLabel = statusLabel || EduCRUD.api.formatStatusLabel(status);
+    const upperMethod = String(method || "GET").toUpperCase();
+    const pres = getFeedbackPresentation(status, upperMethod);
+
+    const entry = {
+      status,
+      statusLabel: resolvedLabel,
+      method: upperMethod,
+      path,
+      durationMs,
+      title,
+      message,
+      timestamp: getCurrentTimeLabel(),
+    };
+
+    state.httpLogs.unshift(entry);
+    if (state.httpLogs.length > 15) {
+      state.httpLogs.length = 15;
+    }
+
+    renderHttpFeedbackBanner(entry);
+
+    if (showToast) {
+      EduCRUD.ui.showToast(message || title, toastType || pres.toastType, {
+        status,
+        statusLabel: resolvedLabel,
+        method: upperMethod,
+        path,
+      });
+    }
+
+    if (state.view === "dashboard" && !state.loading) {
+      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.httpLogs);
+    }
+
+    return entry;
   }
 
   /* ========================================================================
@@ -95,28 +242,50 @@
     }
   }
 
-  async function loadAllData(showSuccessToast = false) {
+  async function loadAllData(showSuccessToast = true) {
     state.loading = true;
     updateConnectionUI("checking");
     renderCurrentView();
 
     try {
-      const db = await EduCRUD.api.fetchAllResources();
-      state.db = db;
+      const result = await EduCRUD.api.fetchAllResources();
+      state.db = result.db;
       state.online = true;
       updateConnectionUI("online");
-      if (showSuccessToast) {
-        EduCRUD.ui.showToast("Datos sincronizados con json-server", "info");
-      }
-    } catch (error) {
-      state.online = false;
-      updateConnectionUI("offline");
-      EduCRUD.ui.showToast("No se pudo conectar con el backend", "error");
-      console.error("[EduCRUD] Error cargando datos:", error);
-    } finally {
       state.loading = false;
       renderSidebar();
       renderCurrentView();
+
+      recordHttpFeedback({
+        status: result.status,
+        statusLabel: result.statusLabel,
+        method: result.method,
+        path: result.path,
+        durationMs: result.durationMs,
+        title: "Consulta exitosa",
+        message: `Se cargaron ${result.totalRecords} registro(s) desde ${result.collectionsCount} colecciones del servidor.`,
+        toastType: "info",
+        showToast: showSuccessToast,
+      });
+    } catch (error) {
+      state.online = false;
+      state.loading = false;
+      updateConnectionUI("offline");
+      renderSidebar();
+      renderCurrentView();
+
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Sin conexión",
+        method: error.method || "GET",
+        path: error.path || "/",
+        durationMs: error.durationMs ?? 0,
+        title: "Error de conexión",
+        message: error.message || "No se pudo conectar con el servidor json-server.",
+        toastType: "error",
+        showToast: true,
+      });
+      console.error("[EduCRUD] Error cargando datos:", error);
     }
   }
 
@@ -134,16 +303,83 @@
     EduCRUD.ui.renderSidebarModules(dom.navModules, state.view, state.db);
   }
 
+  async function refreshSingleModuleFromServer(entityKey) {
+    const entity = EduCRUD.ENTITY_MAP[entityKey];
+    if (!entity) return;
+
+    try {
+      const res = await EduCRUD.api.getAll(entityKey);
+      state.db[entityKey] = res.data;
+      state.online = true;
+      updateConnectionUI("online");
+      renderSidebar();
+
+      if (state.view === entityKey) {
+        renderCrudTableRegion();
+      }
+
+      recordHttpFeedback({
+        status: res.status,
+        statusLabel: res.statusLabel,
+        method: res.method,
+        path: res.path,
+        durationMs: res.durationMs,
+        title: `Consulta de ${entity.label}`,
+        message: `Se obtuvieron ${res.data.length} registro(s) vigentes desde el servidor.`,
+        toastType: "info",
+        showToast: true,
+      });
+    } catch (error) {
+      if (error.status === 404) {
+        recordHttpFeedback({
+          status: 404,
+          statusLabel: error.statusLabel,
+          method: error.method || "GET",
+          path: error.path || `/${entityKey}`,
+          durationMs: error.durationMs ?? 0,
+          title: "Colección no encontrada",
+          message: `El recurso /${entityKey} no fue encontrado en el servidor (404 Not Found). La aplicación continúa operativa.`,
+          toastType: "warning",
+          showToast: true,
+        });
+      } else {
+        state.online = false;
+        updateConnectionUI("offline");
+        recordHttpFeedback({
+          status: error.status ?? 0,
+          statusLabel: error.statusLabel || "Sin conexión",
+          method: error.method || "GET",
+          path: error.path || `/${entityKey}`,
+          durationMs: error.durationMs ?? 0,
+          title: `Error al consultar ${entity.label}`,
+          message: error.message,
+          toastType: "error",
+          showToast: true,
+        });
+      }
+    }
+  }
+
   function navigateTo(view) {
     if (view !== "dashboard" && !EduCRUD.ENTITY_MAP[view]) return;
+    if (searchDebounceTimer) {
+      global.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    searchRequestSeq += 1;
     state.view = view;
     state.searchQuery = "";
     state.statusFilter = "all";
+    state.lastSearchHttp = null;
     state.sort = { key: "id", dir: "asc" };
 
     closeMobileSidebar();
     renderSidebar();
     renderCurrentView();
+
+    if (view !== "dashboard") {
+      refreshSingleModuleFromServer(view);
+    }
   }
 
   function updateTopbar() {
@@ -215,7 +451,14 @@
 
       const na = Number(va);
       const nb = Number(vb);
-      if (va !== "" && vb !== "" && !Number.isNaN(na) && !Number.isNaN(nb) && typeof va !== "boolean" && typeof vb !== "boolean") {
+      if (
+        va !== "" &&
+        vb !== "" &&
+        !Number.isNaN(na) &&
+        !Number.isNaN(nb) &&
+        typeof va !== "boolean" &&
+        typeof vb !== "boolean"
+      ) {
         return (na - nb) * dir;
       }
 
@@ -243,7 +486,200 @@
           : `${rows.length} de ${total} registros`;
     }
 
-    tableRegion.innerHTML = EduCRUD.ui.renderCrudTable(entity, rows, state.db, state.sort);
+    tableRegion.innerHTML = EduCRUD.ui.renderCrudTable(entity, rows, state.db, state.sort, {
+      query: state.searchQuery,
+      statusFilter: state.statusFilter,
+      httpPath: state.lastSearchHttp ? state.lastSearchHttp.path : "",
+    });
+  }
+
+  function scheduleCrudSearchQuery(entityKey, immediate = false) {
+    if (searchDebounceTimer) {
+      global.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+
+    const query = state.searchQuery.trim();
+    const filterVal = state.statusFilter;
+
+    if (!query && filterVal === "all") {
+      searchRequestSeq += 1;
+      state.lastSearchHttp = null;
+      return;
+    }
+
+    if (immediate) {
+      executeCrudSearchQuery(entityKey);
+      return;
+    }
+
+    searchDebounceTimer = global.setTimeout(() => {
+      searchDebounceTimer = null;
+      executeCrudSearchQuery(entityKey);
+    }, 450);
+  }
+
+  async function executeCrudSearchQuery(entityKey) {
+    const entity = EduCRUD.ENTITY_MAP[entityKey];
+    if (!entity || state.view !== entityKey) return;
+
+    const query = state.searchQuery.trim();
+    const filterVal = state.statusFilter;
+    if (!query && filterVal === "all") return;
+
+    const seq = ++searchRequestSeq;
+    const searchedLabel = query || filterVal;
+    const currentRows = getFilteredAndSortedRows(entity);
+
+    // Si no hay coincidencias locales, consultamos directamente GET /:recurso/:termino al servidor
+    // para recibir y capturar el código real 404 Not Found de json-server.
+    if (!currentRows.length) {
+      try {
+        const res = await EduCRUD.api.getById(entityKey, searchedLabel);
+        if (seq !== searchRequestSeq || state.view !== entityKey) return;
+
+        // Si el registro existía en el servidor pero aún no estaba en caché local, lo incorporamos
+        const existsLocal = EduCRUD.findById(state.db[entityKey], res.data.id);
+        if (!existsLocal && res.data) {
+          state.db[entityKey] = [...(state.db[entityKey] || []), res.data];
+          renderSidebar();
+        }
+        state.lastSearchHttp = { status: res.status, path: res.path };
+        renderCrudTableRegion();
+
+        recordHttpFeedback({
+          status: res.status,
+          statusLabel: res.statusLabel,
+          method: res.method,
+          path: res.path,
+          durationMs: res.durationMs,
+          title: `Consulta en ${entity.label}`,
+          message: `Se encontró el registro #${res.data.id} para "${searchedLabel}" en el servidor.`,
+          toastType: "info",
+          showToast: true,
+        });
+      } catch (error) {
+        if (seq !== searchRequestSeq || state.view !== entityKey) return;
+
+        const is404 = error.status === 404;
+        const path = error.path || `/${entityKey}/${encodeURIComponent(searchedLabel)}`;
+        state.lastSearchHttp = { status: error.status ?? 0, path };
+        renderCrudTableRegion();
+
+        const friendlyMsg = is404
+          ? `No se encontraron registros para "${searchedLabel}" en ${entity.label}. El servidor respondió 404 Not Found y la alerta se mostró sin bloquear la aplicación.`
+          : error.message || "Error al consultar el servidor.";
+
+        recordHttpFeedback({
+          status: error.status ?? 0,
+          statusLabel: error.statusLabel || "Error HTTP",
+          method: error.method || "GET",
+          path,
+          durationMs: error.durationMs ?? 0,
+          title: is404 ? `Sin resultados en ${entity.label}` : "Error de consulta",
+          message: friendlyMsg,
+          toastType: is404 ? "warning" : "error",
+          showToast: true,
+        });
+      }
+      return;
+    }
+
+    // Si hay coincidencias, realizamos consulta real al servidor para reportar 200 OK
+    try {
+      const exactIdMatch = query && currentRows.length === 1 && String(currentRows[0].id) === query;
+      const res = exactIdMatch
+        ? await EduCRUD.api.getById(entityKey, query)
+        : await EduCRUD.api.getAll(entityKey);
+
+      if (seq !== searchRequestSeq || state.view !== entityKey) return;
+
+      if (!exactIdMatch) {
+        state.db[entityKey] = res.data;
+        renderSidebar();
+      }
+
+      const refreshedRows = getFilteredAndSortedRows(entity);
+      if (!refreshedRows.length) {
+        try {
+          await EduCRUD.api.getById(entityKey, searchedLabel);
+        } catch (notFoundErr) {
+          if (seq !== searchRequestSeq || state.view !== entityKey) return;
+          const path = notFoundErr.path || `/${entityKey}/${encodeURIComponent(searchedLabel)}`;
+          state.lastSearchHttp = { status: notFoundErr.status ?? 404, path };
+          renderCrudTableRegion();
+          recordHttpFeedback({
+            status: notFoundErr.status ?? 404,
+            statusLabel: notFoundErr.statusLabel || "404 Not Found",
+            method: "GET",
+            path,
+            durationMs: notFoundErr.durationMs ?? 0,
+            title: `Sin resultados en ${entity.label}`,
+            message: `No se encontraron registros para "${searchedLabel}" en ${entity.label}. El servidor respondió 404 Not Found y la alerta se mostró sin bloquear la aplicación.`,
+            toastType: "warning",
+            showToast: true,
+          });
+          return;
+        }
+      }
+
+      state.lastSearchHttp = { status: res.status, path: res.path };
+      renderCrudTableRegion();
+
+      recordHttpFeedback({
+        status: res.status,
+        statusLabel: res.statusLabel,
+        method: res.method,
+        path: res.path,
+        durationMs: res.durationMs,
+        title: `Búsqueda en ${entity.label}`,
+        message: `Consulta exitosa: ${refreshedRows.length} coincidencia(s) encontrada(s) para "${searchedLabel}".`,
+        toastType: "info",
+        showToast: true,
+      });
+    } catch (error) {
+      if (seq !== searchRequestSeq || state.view !== entityKey) return;
+
+      const is404 = error.status === 404;
+      state.lastSearchHttp = { status: error.status ?? 0, path: error.path || `/${entityKey}` };
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Error HTTP",
+        method: error.method || "GET",
+        path: error.path || `/${entityKey}`,
+        durationMs: error.durationMs ?? 0,
+        title: is404 ? "Recurso no encontrado" : "Error de consulta",
+        message: is404
+          ? `El recurso consultado para "${searchedLabel}" devolvió 404 Not Found.`
+          : error.message,
+        toastType: is404 ? "warning" : "error",
+        showToast: true,
+      });
+    }
+  }
+
+  function clearCrudSearchAndFilters() {
+    if (searchDebounceTimer) {
+      global.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    searchRequestSeq += 1;
+    state.searchQuery = "";
+    state.statusFilter = "all";
+    state.lastSearchHttp = null;
+
+    const searchInput = document.getElementById("crud-search-input");
+    const searchClear = document.getElementById("crud-search-clear");
+    const statusFilter = document.getElementById("crud-status-filter");
+
+    if (searchInput) {
+      searchInput.value = "";
+      searchInput.focus();
+    }
+    if (searchClear) searchClear.classList.add("hidden");
+    if (statusFilter) statusFilter.value = "all";
+
+    renderCrudTableRegion();
   }
 
   function renderCurrentView() {
@@ -255,7 +691,7 @@
     }
 
     if (state.view === "dashboard") {
-      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db);
+      dom.mainContent.innerHTML = EduCRUD.ui.renderDashboard(state.db, state.httpLogs);
       return;
     }
 
@@ -266,35 +702,56 @@
   }
 
   function bindCrudToolbarEvents() {
+    const searchForm = document.getElementById("crud-search-form");
     const searchInput = document.getElementById("crud-search-input");
     const searchClear = document.getElementById("crud-search-clear");
     const statusFilter = document.getElementById("crud-status-filter");
     const exportBtn = document.getElementById("btn-export-json");
 
+    if (searchForm) {
+      searchForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (state.view === "dashboard") return;
+        if (!state.searchQuery.trim() && state.statusFilter === "all") {
+          refreshSingleModuleFromServer(state.view);
+          return;
+        }
+        scheduleCrudSearchQuery(state.view, true);
+      });
+    }
+
     if (searchInput) {
       searchInput.addEventListener("input", (event) => {
         state.searchQuery = event.target.value;
+        state.lastSearchHttp = null;
         if (searchClear) {
           searchClear.classList.toggle("hidden", !state.searchQuery);
         }
         renderCrudTableRegion();
+        if (state.view !== "dashboard") {
+          scheduleCrudSearchQuery(state.view, false);
+        }
       });
     }
 
     if (searchClear && searchInput) {
       searchClear.addEventListener("click", () => {
-        state.searchQuery = "";
-        searchInput.value = "";
-        searchClear.classList.add("hidden");
-        searchInput.focus();
-        renderCrudTableRegion();
+        clearCrudSearchAndFilters();
       });
     }
 
     if (statusFilter) {
       statusFilter.addEventListener("change", (event) => {
         state.statusFilter = event.target.value;
+        state.lastSearchHttp = null;
         renderCrudTableRegion();
+        if (state.view !== "dashboard") {
+          if (state.statusFilter === "all" && !state.searchQuery.trim()) {
+            refreshSingleModuleFromServer(state.view);
+          } else {
+            scheduleCrudSearchQuery(state.view, true);
+          }
+        }
       });
     }
 
@@ -332,7 +789,9 @@
   }
 
   function closeAllModals() {
-    [dom.formModal, dom.detailModal, dom.deleteModal, dom.settingsModal].forEach(closeModal);
+    [dom.formModal, dom.detailModal, dom.deleteModal, dom.settingsModal, dom.errorTestModal].forEach(
+      closeModal
+    );
   }
 
   function openFormModal(entityKey, mode, id = null) {
@@ -341,7 +800,7 @@
 
     const item = mode === "edit" ? EduCRUD.findById(state.db[entityKey], id) : null;
     if (mode === "edit" && !item) {
-      EduCRUD.ui.showToast("No se encontró el registro seleccionado", "error");
+      EduCRUD.ui.showToast("No se encontró el registro seleccionado", "warning");
       return;
     }
 
@@ -458,40 +917,139 @@
     dom.btnSubmitForm.textContent = "Guardando...";
 
     try {
+      let opResponse;
       if (mode === "edit") {
-        await EduCRUD.api.patch(entityKey, id, payload);
-        EduCRUD.ui.showToast(`${entity.singular} actualizado correctamente`);
+        opResponse = await EduCRUD.api.patch(entityKey, id, payload);
       } else {
-        await EduCRUD.api.create(entityKey, payload);
-        EduCRUD.ui.showToast(`${entity.singular} creado correctamente`);
+        opResponse = await EduCRUD.api.create(entityKey, payload);
       }
 
       closeModal(dom.formModal);
-      state.db = await EduCRUD.api.fetchAllResources();
+
+      // Sincronizar estado local sin sobreescribir el aviso HTTP de la operación principal
+      const syncResult = await EduCRUD.api.fetchAllResources();
+      state.db = syncResult.db;
       state.online = true;
       updateConnectionUI("online");
       renderSidebar();
       renderCurrentView();
+
+      if (mode === "edit") {
+        recordHttpFeedback({
+          status: opResponse.status,
+          statusLabel: opResponse.statusLabel,
+          method: opResponse.method,
+          path: opResponse.path,
+          durationMs: opResponse.durationMs,
+          title: `${entity.singular} actualizado`,
+          message: `El registro #${id} de ${entity.label} se actualizó correctamente en el servidor.`,
+          toastType: "success",
+          showToast: true,
+        });
+      } else {
+        const createdId = opResponse.data && opResponse.data.id !== undefined ? ` (ID #${opResponse.data.id})` : "";
+        recordHttpFeedback({
+          status: opResponse.status,
+          statusLabel: opResponse.statusLabel,
+          method: opResponse.method,
+          path: opResponse.path,
+          durationMs: opResponse.durationMs,
+          title: `${entity.singular} registrado`,
+          message: `Nuevo registro creado y guardado en /${entityKey}${createdId}.`,
+          toastType: "success",
+          showToast: true,
+        });
+      }
     } catch (error) {
-      dom.formError.textContent = `Error al guardar: ${error.message}`;
+      const is404 = error.status === 404;
+      const friendlyMsg = is404
+        ? `No se encontró el registro #${id} en ${entity.label} (404 Not Found). Es posible que haya sido eliminado previamente.`
+        : `Error al guardar: ${error.message}`;
+
+      dom.formError.textContent = friendlyMsg;
       dom.formError.classList.remove("hidden");
-      EduCRUD.ui.showToast("No se pudo guardar el registro", "error");
+
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Error HTTP",
+        method: error.method || (mode === "edit" ? "PATCH" : "POST"),
+        path: error.path || `/${entityKey}${id ? "/" + id : ""}`,
+        durationMs: error.durationMs ?? 0,
+        title: is404 ? "Recurso no encontrado" : "Error al guardar",
+        message: friendlyMsg,
+        toastType: is404 ? "warning" : "error",
+        showToast: true,
+      });
     } finally {
       dom.btnSubmitForm.disabled = false;
       dom.btnSubmitForm.textContent = mode === "edit" ? "Guardar cambios" : `Crear ${entity.singular}`;
     }
   }
 
-  function openDetailModal(entityKey, id) {
+  async function openDetailModal(entityKey, id) {
     const entity = EduCRUD.ENTITY_MAP[entityKey];
-    const item = EduCRUD.findById(state.db[entityKey], id);
-    if (!entity || !item) return;
+    if (!entity) return;
 
-    state.detailContext = { entityKey, id: item.id };
-    dom.detailModalTitle.textContent = entity.recordTitle(item, state.db);
-    dom.detailModalSubtitle.textContent = `${entity.singular} · Registro #${item.id}`;
-    dom.detailModalBody.innerHTML = EduCRUD.ui.renderDetailModalBody(entity, item, state.db);
-    openModal(dom.detailModal);
+    try {
+      // Consulta real por ID al servidor para validar estado actual y reportar 200 OK / 404 Not Found
+      const res = await EduCRUD.api.getById(entityKey, id);
+      const item = res.data;
+
+      state.detailContext = { entityKey, id: item.id };
+      dom.detailModalTitle.textContent = entity.recordTitle(item, state.db);
+      dom.detailModalSubtitle.textContent = `${entity.singular} · Registro #${item.id} · ${res.statusLabel}`;
+      dom.detailModalBody.innerHTML = EduCRUD.ui.renderDetailModalBody(entity, item, state.db);
+      openModal(dom.detailModal);
+
+      recordHttpFeedback({
+        status: res.status,
+        statusLabel: res.statusLabel,
+        method: res.method,
+        path: res.path,
+        durationMs: res.durationMs,
+        title: "Consulta por ID exitosa",
+        message: `Se consultó el detalle de ${entity.singular} #${item.id} desde el servidor.`,
+        toastType: "info",
+        showToast: true,
+      });
+    } catch (error) {
+      if (error.status === 404) {
+        recordHttpFeedback({
+          status: 404,
+          statusLabel: error.statusLabel,
+          method: error.method || "GET",
+          path: error.path || `/${entityKey}/${id}`,
+          durationMs: error.durationMs ?? 0,
+          title: "Registro no encontrado",
+          message: `El registro #${id} ya no existe en ${entity.label} (404 Not Found). La aplicación capturó el error sin bloquearse.`,
+          toastType: "warning",
+          showToast: true,
+        });
+        return;
+      }
+
+      // Respaldo local si el backend está temporalmente fuera de línea
+      const fallbackItem = EduCRUD.findById(state.db[entityKey], id);
+      if (fallbackItem) {
+        state.detailContext = { entityKey, id: fallbackItem.id };
+        dom.detailModalTitle.textContent = entity.recordTitle(fallbackItem, state.db);
+        dom.detailModalSubtitle.textContent = `${entity.singular} · Registro #${fallbackItem.id} (caché local)`;
+        dom.detailModalBody.innerHTML = EduCRUD.ui.renderDetailModalBody(entity, fallbackItem, state.db);
+        openModal(dom.detailModal);
+      }
+
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Sin conexión",
+        method: error.method || "GET",
+        path: error.path || `/${entityKey}/${id}`,
+        durationMs: error.durationMs ?? 0,
+        title: "Error al consultar detalle",
+        message: error.message,
+        toastType: "error",
+        showToast: true,
+      });
+    }
   }
 
   function openDeleteModal(entityKey, id) {
@@ -539,17 +1097,189 @@
     dom.btnConfirmDelete.textContent = "Eliminando...";
 
     try {
-      await EduCRUD.api.remove(entityKey, id);
+      const delResponse = await EduCRUD.api.remove(entityKey, id);
       closeModal(dom.deleteModal);
-      EduCRUD.ui.showToast(`${entity.singular} eliminado correctamente`);
-      state.db = await EduCRUD.api.fetchAllResources();
+
+      const syncResult = await EduCRUD.api.fetchAllResources();
+      state.db = syncResult.db;
       renderSidebar();
       renderCurrentView();
+
+      recordHttpFeedback({
+        status: delResponse.status,
+        statusLabel: delResponse.statusLabel,
+        method: delResponse.method,
+        path: delResponse.path,
+        durationMs: delResponse.durationMs,
+        title: `${entity.singular} eliminado`,
+        message: `El registro #${id} de ${entity.label} fue eliminado correctamente del servidor.`,
+        toastType: "success",
+        showToast: true,
+      });
     } catch (error) {
-      EduCRUD.ui.showToast(`Error al eliminar: ${error.message}`, "error");
+      const is404 = error.status === 404;
+      const friendlyMsg = is404
+        ? `El registro #${id} no existe en ${entity.label} (404 Not Found). La aplicación capturó el error sin bloquearse.`
+        : `Error al eliminar: ${error.message}`;
+
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Error HTTP",
+        method: error.method || "DELETE",
+        path: error.path || `/${entityKey}/${id}`,
+        durationMs: error.durationMs ?? 0,
+        title: is404 ? "Registro inexistente" : "Error al eliminar",
+        message: friendlyMsg,
+        toastType: is404 ? "warning" : "error",
+        showToast: true,
+      });
     } finally {
       dom.btnConfirmDelete.disabled = false;
       dom.btnConfirmDelete.textContent = "Sí, eliminar";
+    }
+  }
+
+  /* ========================================================================
+     Simulación y captura controlada de errores (404 Not Found)
+     ======================================================================== */
+
+  function buildErrorTestPath(resource, recordId) {
+    const cleanResource = String(resource || "programas").trim().replace(/^\/+/, "");
+    const cleanId = String(recordId || "").trim();
+    if (!cleanId) {
+      return `/${encodeURIComponent(cleanResource)}`;
+    }
+    return `/${encodeURIComponent(cleanResource)}/${encodeURIComponent(cleanId)}`;
+  }
+
+  function updateErrorTestPreview() {
+    if (!dom.testUrlPreview) return;
+    const resource = dom.testResource.value;
+    const method = dom.testMethod.value;
+    const recordId = dom.testRecordId.value;
+    const path = buildErrorTestPath(resource, recordId);
+    dom.testUrlPreview.textContent = `${method} ${EduCRUD.api.getBaseUrl()}${path}`;
+  }
+
+  function syncActivePresetChip() {
+    const resource = dom.testResource.value;
+    const method = dom.testMethod.value;
+    const recordId = dom.testRecordId.value.trim();
+
+    dom.errorTestModal.querySelectorAll(".preset-chip").forEach((chip) => {
+      const matches =
+        chip.dataset.presetResource === resource &&
+        chip.dataset.presetId === recordId &&
+        chip.dataset.presetMethod === method;
+      chip.classList.toggle("active", matches);
+    });
+  }
+
+  function openErrorTestModal() {
+    const defaultResource =
+      state.view !== "dashboard" && EduCRUD.ENTITY_MAP[state.view] ? state.view : "programas";
+
+    dom.testResource.value = defaultResource;
+    dom.testMethod.value = "GET";
+    dom.testRecordId.value = "999999";
+    dom.errorTestResult.classList.add("hidden");
+    dom.errorTestResult.innerHTML = "";
+    dom.btnRunErrorTest.disabled = false;
+    dom.btnRunErrorTest.textContent = "Ejecutar prueba controlada";
+
+    updateErrorTestPreview();
+    syncActivePresetChip();
+    openModal(dom.errorTestModal);
+  }
+
+  async function runControlledErrorTest({ resource, recordId, method = "GET", updateModalResult = false }) {
+    const path = buildErrorTestPath(resource, recordId);
+    const upperMethod = String(method || "GET").toUpperCase();
+    const entity = EduCRUD.ENTITY_MAP[resource];
+    const resourceLabel = entity ? entity.label : `/${resource}`;
+    const payload = upperMethod === "PATCH" ? {} : null;
+
+    if (updateModalResult && dom.btnRunErrorTest) {
+      dom.btnRunErrorTest.disabled = true;
+      dom.btnRunErrorTest.textContent = "Ejecutando prueba...";
+    }
+
+    try {
+      const res = await EduCRUD.api.testEndpoint(upperMethod, path, payload);
+
+      const friendlyMessage = recordId
+        ? `El servidor encontró el registro con ID "${recordId}" en ${resourceLabel} y respondió ${res.statusLabel}.`
+        : `La consulta a ${path} respondió correctamente con ${res.statusLabel}.`;
+
+      recordHttpFeedback({
+        status: res.status,
+        statusLabel: res.statusLabel,
+        method: res.method,
+        path: res.path,
+        durationMs: res.durationMs,
+        title: "Prueba controlada exitosa",
+        message: friendlyMessage,
+        toastType: "info",
+        showToast: true,
+      });
+
+      if (updateModalResult && dom.errorTestResult) {
+        dom.errorTestResult.innerHTML = EduCRUD.ui.renderErrorTestResult({
+          ok: true,
+          status: res.status,
+          statusLabel: res.statusLabel,
+          method: res.method,
+          path: res.path,
+          durationMs: res.durationMs,
+          data: res.data,
+          friendlyMessage,
+        });
+        dom.errorTestResult.classList.remove("hidden");
+      }
+    } catch (error) {
+      const is404 = error.status === 404;
+      let friendlyMessage;
+
+      if (is404) {
+        friendlyMessage = recordId
+          ? `No existe ningún registro con el ID "${recordId}" en ${resourceLabel}. El servidor devolvió 404 Not Found y la alerta se mostró sin bloquear la aplicación.`
+          : `El recurso "${path}" no existe en el servidor. Se capturó 404 Not Found de forma controlada sin interrumpir el uso de la aplicación.`;
+      } else if (error.isNetworkError) {
+        friendlyMessage =
+          "No se pudo contactar con json-server. Verifica que el servidor esté encendido en la URL configurada; la aplicación capturó el fallo sin bloquearse.";
+      } else {
+        friendlyMessage = `El servidor respondió con ${error.statusLabel}. El error fue capturado de forma segura.`;
+      }
+
+      recordHttpFeedback({
+        status: error.status ?? 0,
+        statusLabel: error.statusLabel || "Error",
+        method: error.method || upperMethod,
+        path: error.path || path,
+        durationMs: error.durationMs ?? 0,
+        title: is404 ? "Error 404 capturado" : "Error capturado",
+        message: friendlyMessage,
+        toastType: is404 ? "warning" : "error",
+        showToast: true,
+      });
+
+      if (updateModalResult && dom.errorTestResult) {
+        dom.errorTestResult.innerHTML = EduCRUD.ui.renderErrorTestResult({
+          ok: false,
+          status: error.status ?? 0,
+          statusLabel: error.statusLabel || "Error de conexión",
+          method: error.method || upperMethod,
+          path: error.path || path,
+          durationMs: error.durationMs ?? 0,
+          friendlyMessage,
+        });
+        dom.errorTestResult.classList.remove("hidden");
+      }
+    } finally {
+      if (updateModalResult && dom.btnRunErrorTest) {
+        dom.btnRunErrorTest.disabled = false;
+        dom.btnRunErrorTest.textContent = "Ejecutar prueba controlada";
+      }
     }
   }
 
@@ -574,9 +1304,13 @@
       }
     });
 
-    // Topbar
+    // Topbar y banner HTTP
+    dom.btnSimulate404.addEventListener("click", openErrorTestModal);
     dom.btnRefresh.addEventListener("click", () => loadAllData(true));
     dom.btnRetryConnection.addEventListener("click", () => loadAllData(true));
+    dom.btnCloseFeedback.addEventListener("click", () => {
+      dom.httpFeedbackBanner.classList.add("hidden");
+    });
     dom.btnPrimaryAction.addEventListener("click", () => {
       if (state.view !== "dashboard") {
         openFormModal(state.view, "create");
@@ -585,6 +1319,25 @@
 
     // Delegación dentro del área principal (Dashboard y Tablas CRUD)
     dom.mainContent.addEventListener("click", (event) => {
+      // Simulación rápida de 404 desde el Monitor HTTP del Dashboard
+      const quick404Btn = event.target.closest("[data-quick-404]");
+      if (quick404Btn) {
+        runControlledErrorTest({
+          resource: "programas",
+          recordId: "999999",
+          method: "GET",
+          updateModalResult: false,
+        });
+        return;
+      }
+
+      // Abrir modal de prueba controlada desde el Dashboard
+      const openErrorTestBtn = event.target.closest("[data-open-error-test]");
+      if (openErrorTestBtn) {
+        openErrorTestModal();
+        return;
+      }
+
       // Saltar a módulo desde Dashboard
       const navTarget = event.target.closest("[data-nav-target]");
       if (navTarget) {
@@ -596,6 +1349,13 @@
       const quickCreate = event.target.closest("[data-quick-create]");
       if (quickCreate) {
         openFormModal(quickCreate.dataset.quickCreate, "create");
+        return;
+      }
+
+      // Limpiar búsqueda desde estado 404
+      const clearSearchBtn = event.target.closest("[data-clear-search]");
+      if (clearSearchBtn) {
+        clearCrudSearchAndFilters();
         return;
       }
 
@@ -629,7 +1389,7 @@
       }
     });
 
-    // Formularios y modales
+    // Formularios y modales CRUD
     dom.entityForm.addEventListener("submit", handleFormSubmit);
     dom.btnConfirmDelete.addEventListener("click", handleConfirmDelete);
     dom.btnDetailEdit.addEventListener("click", () => {
@@ -637,6 +1397,38 @@
       const { entityKey, id } = state.detailContext;
       closeModal(dom.detailModal);
       openFormModal(entityKey, "edit", id);
+    });
+
+    // Modal de simulación 404
+    dom.errorTestModal.addEventListener("click", (event) => {
+      const chip = event.target.closest(".preset-chip");
+      if (!chip) return;
+      dom.testResource.value = chip.dataset.presetResource || "programas";
+      dom.testRecordId.value = chip.dataset.presetId ?? "";
+      dom.testMethod.value = chip.dataset.presetMethod || "GET";
+      updateErrorTestPreview();
+      syncActivePresetChip();
+    });
+
+    [dom.testResource, dom.testMethod, dom.testRecordId].forEach((input) => {
+      input.addEventListener("input", () => {
+        updateErrorTestPreview();
+        syncActivePresetChip();
+      });
+      input.addEventListener("change", () => {
+        updateErrorTestPreview();
+        syncActivePresetChip();
+      });
+    });
+
+    dom.errorTestForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      runControlledErrorTest({
+        resource: dom.testResource.value,
+        recordId: dom.testRecordId.value.trim(),
+        method: dom.testMethod.value,
+        updateModalResult: true,
+      });
     });
 
     // Configuración de URL del servidor
@@ -687,6 +1479,6 @@
     cacheDom();
     bindGlobalEvents();
     renderSidebar();
-    loadAllData(false);
+    loadAllData(true);
   });
 })(window);

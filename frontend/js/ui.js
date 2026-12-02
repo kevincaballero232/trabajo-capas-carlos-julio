@@ -56,6 +56,27 @@
     return `<span class="grade-pill ${cls}">${num.toFixed(1)}</span>`;
   }
 
+  function getHttpBadgeClass(status, method) {
+    if (status === 201) return "http-badge-created";
+    if (status >= 200 && status < 300) {
+      return String(method || "").toUpperCase() === "GET" ? "http-badge-ok-get" : "http-badge-ok";
+    }
+    if (status === 404) return "http-badge-notfound";
+    return "http-badge-error";
+  }
+
+  function renderHttpStatusBadge(status, statusLabel, method) {
+    const cls = getHttpBadgeClass(status, method);
+    const label = statusLabel || (status ? `HTTP ${status}` : "Sin conexión");
+    return `<span class="http-badge ${cls}">${escapeHtml(label)}</span>`;
+  }
+
+  function renderHttpMethodPill(method) {
+    const upper = String(method || "GET").toUpperCase();
+    const cls = `method-${upper.toLowerCase()}`;
+    return `<span class="http-method-pill ${cls}">${escapeHtml(upper)}</span>`;
+  }
+
   function renderCell(col, item, db) {
     if (typeof col.renderHtml === "function") {
       return col.renderHtml(item, db, escapeHtml);
@@ -113,7 +134,7 @@
     `;
   }
 
-  function renderDashboard(db) {
+  function renderDashboard(db, httpLogs = []) {
     const programas = db.programas || [];
     const aprendices = db.aprendices || [];
     const instructores = db.instructores || [];
@@ -268,6 +289,26 @@
           .join("")
       : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px">Sin matrículas registradas</td></tr>`;
 
+    const httpLogsRows = httpLogs.length
+      ? httpLogs
+          .slice(0, 6)
+          .map(
+            (entry) => `
+              <tr>
+                <td>${renderHttpMethodPill(entry.method)}</td>
+                <td><code class="cell-mono">${escapeHtml(entry.path)}</code></td>
+                <td>${renderHttpStatusBadge(entry.status, entry.statusLabel, entry.method)}</td>
+                <td>
+                  <span class="cell-primary">${escapeHtml(entry.title)}</span>
+                  <span class="cell-secondary">${escapeHtml(entry.message)}</span>
+                </td>
+                <td class="cell-mono text-right">${escapeHtml(entry.timestamp)} · ${escapeHtml(entry.durationMs)} ms</td>
+              </tr>
+            `
+          )
+          .join("")
+      : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px">Aún no se han registrado operaciones HTTP en esta sesión.</td></tr>`;
+
     return `
       <section class="kpi-grid" aria-label="Indicadores principales">
         ${kpis
@@ -287,6 +328,41 @@
       </section>
 
       <section class="dashboard-grid">
+        <article class="panel-card span-12">
+          <div class="panel-header panel-header-wrap">
+            <div>
+              <h2 class="panel-title">Monitor de respuestas HTTP y prueba de errores</h2>
+              <p class="panel-subtitle">Registro en tiempo real según el código devuelto por json-server (200 OK, 201 Created, 404 Not Found)</p>
+            </div>
+            <div class="panel-actions">
+              <button class="btn btn-warning-outline btn-sm" data-quick-404="true" type="button">
+                ${EduCRUD.ICONS.shieldAlert}
+                <span>Simular 404 rápido</span>
+              </button>
+              <button class="btn btn-secondary btn-sm" data-open-error-test="true" type="button">
+                ${EduCRUD.ICONS.activity}
+                <span>Prueba controlada</span>
+              </button>
+            </div>
+          </div>
+          <div class="panel-body no-pad">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Método</th>
+                    <th>Endpoint</th>
+                    <th>Código HTTP</th>
+                    <th>Resultado de la operación</th>
+                    <th class="text-right">Hora / Tiempo</th>
+                  </tr>
+                </thead>
+                <tbody>${httpLogsRows}</tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+
         <article class="panel-card span-7">
           <div class="panel-header">
             <div>
@@ -419,23 +495,29 @@
       <section class="crud-card">
         <div class="crud-toolbar">
           <div class="toolbar-filters">
-            <div class="search-box">
-              ${EduCRUD.ICONS.search}
-              <input
-                id="crud-search-input"
-                type="text"
-                class="search-input"
-                placeholder="Buscar en ${escapeHtml(entity.label.toLowerCase())}..."
-                value="${escapeHtml(state.searchQuery)}"
-                autocomplete="off"
-              />
-              <button
-                id="crud-search-clear"
-                type="button"
-                class="search-clear ${state.searchQuery ? "" : "hidden"}"
-                aria-label="Limpiar búsqueda"
-              >&times;</button>
-            </div>
+            <form id="crud-search-form" class="search-form" novalidate>
+              <div class="search-box">
+                ${EduCRUD.ICONS.search}
+                <input
+                  id="crud-search-input"
+                  type="text"
+                  class="search-input"
+                  placeholder="Buscar por ID o término en ${escapeHtml(entity.label.toLowerCase())}..."
+                  value="${escapeHtml(state.searchQuery)}"
+                  autocomplete="off"
+                />
+                <button
+                  id="crud-search-clear"
+                  type="button"
+                  class="search-clear ${state.searchQuery ? "" : "hidden"}"
+                  aria-label="Limpiar búsqueda"
+                >&times;</button>
+              </div>
+              <button id="crud-search-submit" type="submit" class="btn btn-secondary btn-sm" title="Consultar en el servidor">
+                ${EduCRUD.ICONS.search}
+                <span>Buscar</span>
+              </button>
+            </form>
             ${filterOptions}
           </div>
 
@@ -453,13 +535,50 @@
     `;
   }
 
-  function renderCrudTable(entity, rows, db, sortState) {
+  function renderCrudTable(entity, rows, db, sortState, searchContext = {}) {
     if (!rows.length) {
+      const activeQuery = String(searchContext.query || "").trim();
+      const activeFilter = searchContext.statusFilter && searchContext.statusFilter !== "all" ? searchContext.statusFilter : "";
+      const hasCriteria = Boolean(activeQuery || activeFilter);
+
+      if (hasCriteria) {
+        const searchedTerm = activeQuery || activeFilter;
+        const endpointPath =
+          searchContext.httpPath ||
+          `/${entity.key}/${encodeURIComponent(searchedTerm)}`;
+
+        return `
+          <div class="empty-state empty-state-404" role="alert">
+            <div class="empty-state-404-badges">
+              ${renderHttpStatusBadge(404, "404 Not Found", "GET")}
+              ${renderHttpMethodPill("GET")}
+              <code class="cell-mono">${escapeHtml(endpointPath)}</code>
+            </div>
+            <div class="empty-state-icon empty-state-icon-404">${EduCRUD.ICONS.alertTriangle}</div>
+            <h3>Recurso no encontrado (404 Not Found)</h3>
+            <p>
+              No se encontraron coincidencias para <strong>"${escapeHtml(searchedTerm)}"</strong> en ${escapeHtml(
+          entity.label
+        )}. La aplicación capturó el código <strong>404 Not Found</strong> de forma amigable sin bloquearse.
+            </p>
+            <div class="empty-state-actions">
+              <button class="btn btn-secondary btn-sm" data-clear-search="true" type="button">
+                <span>Limpiar búsqueda</span>
+              </button>
+              <button class="btn btn-primary btn-sm" data-empty-create="${escapeHtml(entity.key)}" type="button">
+                ${EduCRUD.ICONS.plus}
+                <span>Crear ${escapeHtml(entity.singular)}</span>
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
       return `
         <div class="empty-state">
           <div class="empty-state-icon">${EduCRUD.ICONS.inbox}</div>
           <h3>No se encontraron registros</h3>
-          <p>No hay resultados que coincidan con el filtro actual en ${escapeHtml(entity.label.toLowerCase())}.</p>
+          <p>Todavía no hay registros guardados en ${escapeHtml(entity.label.toLowerCase())}.</p>
           <button class="btn btn-primary btn-sm" data-empty-create="${escapeHtml(entity.key)}" type="button">
             ${EduCRUD.ICONS.plus}
             <span>Crear ${escapeHtml(entity.singular)}</span>
@@ -700,25 +819,107 @@
     return `<div class="detail-list">${items.join("")}</div>`;
   }
 
-  function showToast(message, type = "success") {
+  function renderErrorTestResult(result) {
+    if (!result) return "";
+
+    if (result.status === 404) {
+      return `
+        <div class="test-alert test-alert-404">
+          <div class="test-alert-header">
+            <div class="test-alert-badges">
+              ${renderHttpStatusBadge(404, result.statusLabel, result.method)}
+              ${renderHttpMethodPill(result.method)}
+              <code class="cell-mono">${escapeHtml(result.path)}</code>
+            </div>
+            <span class="cell-mono">${escapeHtml(result.durationMs)} ms</span>
+          </div>
+          <h3 class="test-alert-title">Alerta amigable: Recurso no encontrado (404 Not Found)</h3>
+          <p class="test-alert-desc">${escapeHtml(result.friendlyMessage)}</p>
+          <div class="test-alert-status-ok">
+            ${EduCRUD.ICONS.checkCircle}
+            <span>Error capturado de forma controlada — la aplicación continúa operativa y sin bloqueos.</span>
+          </div>
+        </div>
+      `;
+    }
+
+    if (result.ok) {
+      const previewJson = JSON.stringify(result.data, null, 2);
+      return `
+        <div class="test-alert test-alert-ok">
+          <div class="test-alert-header">
+            <div class="test-alert-badges">
+              ${renderHttpStatusBadge(result.status, result.statusLabel, result.method)}
+              ${renderHttpMethodPill(result.method)}
+              <code class="cell-mono">${escapeHtml(result.path)}</code>
+            </div>
+            <span class="cell-mono">${escapeHtml(result.durationMs)} ms</span>
+          </div>
+          <h3 class="test-alert-title">Respuesta exitosa del servidor (${escapeHtml(result.statusLabel)})</h3>
+          <p class="test-alert-desc">${escapeHtml(result.friendlyMessage)}</p>
+          <pre class="test-alert-code">${escapeHtml(previewJson)}</pre>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="test-alert test-alert-error">
+        <div class="test-alert-header">
+          <div class="test-alert-badges">
+            ${renderHttpStatusBadge(result.status, result.statusLabel, result.method)}
+            ${renderHttpMethodPill(result.method)}
+            <code class="cell-mono">${escapeHtml(result.path)}</code>
+          </div>
+          <span class="cell-mono">${escapeHtml(result.durationMs)} ms</span>
+        </div>
+        <h3 class="test-alert-title">Error capturado (${escapeHtml(result.statusLabel)})</h3>
+        <p class="test-alert-desc">${escapeHtml(result.friendlyMessage)}</p>
+        <div class="test-alert-status-ok">
+          ${EduCRUD.ICONS.checkCircle}
+          <span>Excepción manejada sin bloquear la interfaz.</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function showToast(message, type = "success", httpMeta = null) {
     const container = document.getElementById("toast-container");
     if (!container) return;
 
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+
+    const statusBadgeHtml =
+      httpMeta && httpMeta.statusLabel
+        ? `<div class="toast-meta">${renderHttpStatusBadge(
+            httpMeta.status,
+            httpMeta.statusLabel,
+            httpMeta.method
+          )}${httpMeta.path ? `<code class="toast-path">${escapeHtml(httpMeta.method || "")} ${escapeHtml(httpMeta.path)}</code>` : ""}</div>`
+        : "";
+
+    toast.innerHTML = `
+      <div class="toast-content">
+        ${statusBadgeHtml}
+        <span class="toast-message">${escapeHtml(message)}</span>
+      </div>
+    `;
     container.appendChild(toast);
 
+    const duration = type === "warning" || type === "error" ? 4500 : 3500;
     global.setTimeout(() => {
       toast.style.opacity = "0";
       toast.style.transform = "translateY(8px)";
       toast.style.transition = "180ms ease";
       global.setTimeout(() => toast.remove(), 200);
-    }, 3200);
+    }, duration);
   }
 
   EduCRUD.ui = {
     escapeHtml,
+    getHttpBadgeClass,
+    renderHttpStatusBadge,
+    renderHttpMethodPill,
     renderSidebarModules,
     renderLoadingState,
     renderDashboard,
@@ -726,6 +927,7 @@
     renderCrudTable,
     renderFormFields,
     renderDetailModalBody,
+    renderErrorTestResult,
     showToast,
   };
 })(window);
