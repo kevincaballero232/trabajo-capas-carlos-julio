@@ -220,6 +220,24 @@
       "duracionMs": 20,
       "origen": "automatico",
       "id": "TrFuIZQ0qtc"
+    },
+    {
+      "clientId": "log-1796244527243-3",
+      "fecha": "2026-12-02",
+      "hora": "15:48:47",
+      "timestamp": "2026-12-02T20:48:47.243Z",
+      "operacion": "ERROR_404",
+      "modulo": "programas",
+      "metodo": "PATCH",
+      "endpoint": "/programas/999999",
+      "codigoHttp": 404,
+      "estadoHttp": "404 Not Found",
+      "registroId": "999999",
+      "titulo": "Error 404 capturado",
+      "detalle": "No existe ningún registro con el ID \"999999\" en Programas. El servidor devolvió 404 Not Found y la alerta se mostró sin bloquear la aplicación.",
+      "duracionMs": 21,
+      "origen": "automatico",
+      "id": "sbxKnSMsHaE"
     }
   ],
   "$schema": "./node_modules/json-server/schema.json"
